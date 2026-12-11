@@ -117,9 +117,9 @@ void ihInitialiseVolumeMeasurement() //Measurement of variable frequency oscilla
 
   TCCR0A = 0;             // Normal port operation, OC0A disconnected. Timer 0
   TIMSK0 = (1 << OCIE0A); // Timer0 Output Compare A interrupt enable.
-  // Compare at wrap-to-zero so each ISR represents 256 completed input edges;
-  // comparing at 0xff transiently counted the high word one edge too early.
-  OCR0A = 0;
+  // The ATmega328P sets OCF0A on the timer edge after the compare match.
+  // Matching at 255 therefore extends the count on the 255-to-0 wrap.
+  OCR0A = 0xff;
 
   TCCR1A = 0;                         //Normal port operation Timer 1
   TCCR1B = (1 << CS10) | (1 << CS12); // clk I/O /1024 (From prescaler)

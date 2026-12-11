@@ -491,11 +491,9 @@ void Application::InitialiseVolumeMeasurement()
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
   {
     ihInitialiseVolumeMeasurement();
-    // Start both counters together inside GetVolumeMeasurement. Compare at
-    // zero counts a completed 256-edge wrap, rather than pre-counting at 255.
+    // Start both counters together inside GetVolumeMeasurement.
     TCCR0B = 0;
     TCCR1B = 0;
-    OCR0A = 0;
     TCNT0 = 0;
     timer_overflow_counter = 0;
     TIFR0 = _BV(OCF0A) | _BV(TOV0);
@@ -589,7 +587,6 @@ unsigned long Application::GetVolumeMeasurement()
   {
     TCCR0B = 0;
     TCCR1B = 0;
-    OCR0A = 0;
     TCNT0 = 0;
 #ifndef _FAST_CALL
     TCNT1 = 49911;
@@ -613,8 +610,8 @@ unsigned long Application::GetVolumeMeasurement()
     TCCR0B = 0;
     counter = TCNT0;
     overflows = timer_overflow_counter;
-    // OCR0A=0 marks the completed 255->0 wrap. If its ISR has not run yet,
-    // include the pending high word before clearing the flag.
+    // Compare at 255 raises OCF0A on the following timer edge, at the wrap.
+    // Account for that wrap if the ISR has yet to run.
     if ((TIFR0 & _BV(OCF0A)) && overflows != UINT16_MAX)
       ++overflows;
     TIFR0 = _BV(OCF0A) | _BV(TOV0);
@@ -897,6 +894,10 @@ bool Application::captureCalibrationBases(
     uint32_t &pitchPeriod,
     uint32_t &volumePeriod)
 {
+  // Timer1 has just switched from the volume measurement gate to the play
+  // timebase. Allow several beat cycles for the ISRs to replace old capture
+  // timestamps before accepting a published period.
+  delayWithPolledTimer(10);
   if (!startPolledTimer2Deadline(50)) return false;
   uint16_t pitchSample = 0;
   uint16_t volumeSample = 0;
@@ -907,8 +908,6 @@ bool Application::captureCalibrationBases(
   {
     pitchValueAvailable = false;
     volumeValueAvailable = false;
-    pitch_counter_l = pitch_counter;
-    vol_counter_l = vol_counter;
   }
 
   while (!(havePitch && haveVolume) && !polledTimer2DeadlineExpired())
