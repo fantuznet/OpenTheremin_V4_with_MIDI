@@ -6,9 +6,9 @@ This repository belongs to the MIDI-product lineage, not the reference-firmware 
 - [GaudiLabs/OpenThereminV4](https://github.com/GaudiLabs/OpenThereminV4) -> [fantuz/OpenThereminV4](https://github.com/fantuz/OpenThereminV4) is the reference line used to compare GaudiLabs hardware, calibration and later firmware changes.
 - [GaudiLabs/OpenThereminV4](https://github.com/GaudiLabs/OpenThereminV4) -> [MrDham/OpenTheremin_V4_with_MIDI](https://github.com/MrDham/OpenTheremin_V4_with_MIDI) -> [fantuznet/OpenTheremin_V4_with_MIDI](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI) is the MIDI-product line intended for the controller build.
 
-The controller candidate is tracked in [fantuznet product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1). Until that PR is merged and passes a physical-board smoke test, the product repository's default branch remains the released MrDham-derived baseline. The two lines should stay separate: selected GaudiLabs fixes can be reviewed and ported, but merging the divergent histories wholesale would also import different calibration and serial-output behavior.
+The first controller integration in [fantuznet product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1) merged into `main` on 11 December 2026 and is now the product baseline. The combined follow-up for issues #2–#5 remains a draft pending the physical calibration and release gates. The two lineages should stay separate: selected GaudiLabs fixes can be reviewed and ported, but merging the divergent histories wholesale would also import different calibration and serial-output behavior.
 
-This candidate builds on [MrDham V2.1](https://github.com/MrDham/OpenTheremin_V4_with_MIDI/releases/tag/V2.1). With no valid v2 settings record, its exact runtime defaults are:
+The merged controller firmware builds on [MrDham V2.1](https://github.com/MrDham/OpenTheremin_V4_with_MIDI/releases/tag/V2.1). With no valid v2 settings record, its exact runtime defaults are:
 
 | Setting | Default |
 |---|---|
@@ -21,18 +21,20 @@ This candidate builds on [MrDham V2.1](https://github.com/MrDham/OpenTheremin_V4
 | Rod antenna | CC18, one 7-bit value when it changes; range follows pitch, tuning and register |
 | Audio | Muted controller build |
 
-The corresponding build defaults are `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1` and `OT_MUTE_AUDIO=1`. Legacy V2 MIDI settings are deliberately erased on first boot while the antenna calibration is preserved. A valid v2 record overrides the runtime table, so a previously saved setup can produce different messages.
+The corresponding build defaults are `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1`, `OT_MIDI_SCHEDULER_TICKS=141` and `OT_MIDI_WINDOW_BYTES=12`. Legacy V2 MIDI settings are deliberately erased on first boot. The old antenna-calibration bytes at 0–11 are never erased: a semantically valid legacy calibration is used immediately and migrated transactionally into the new dual-slot calibration store. A valid controller-settings v2 record overrides the runtime table, so a previously saved setup can produce different messages.
 
 The default build sends one shared **31,250 baud** stream to the CH340 USB serial input and a correctly wired physical MIDI OUT. The recommended Windows host is [fantuz/OpenTheremin-Bridge](https://github.com/fantuz/OpenTheremin-Bridge), a standards-aware Rust bridge tested with this controller profile. The three-byte-only default also remains compatible with legacy fixed-group converters, but they are no longer the primary path.
 
-`OT_MUTE_AUDIO=1` is also the default. The audio DAC is held at its silent midpoint and wavetable generation is removed from the sample interrupt. Antenna sensing, MIDI, CV, gate, calibration and shared LDAC timing remain active. Set it to 0 in `build.h` to restore normal theremin audio and audible calibration prompts.
+MIDI output is bounded to 12 complete bytes per nominal 4.512 ms scheduler visit. Note Off and panic traffic has priority and is never coalesced. Every emitted note-start or legato bundle is indivisible and preserves its bend/note order; when paired-rod fairness defers a not-yet-emitted legato target for one visit, a newer target may replace that unsent target. Loop CC, rod CC, pitch bend and optional Channel Pressure use four round-robin latest-value slots. If a complete controller message does not fit, it waits, and a newer continuous value may replace the pending one. A six-byte 14-bit rod pair is never split. There is no raw-byte FIFO to overflow, truncate or interleave messages.
 
-The [firmware comparison and timing measurements](docs/firmware-review.md) cover the GaudiLabs and MIDI histories, Arduino builds and simulated UART output. Use the [verification matrix](docs/verification.md) to distinguish emulator evidence from hardware evidence, the [physical smoke-test worksheet](docs/hardware-smoke-test.md) for a board test, and the [release checklist](docs/release-checklist.md) before merging or publishing binaries. The bridge repository owns the reciprocal [firmware compatibility and release-pairing contract](https://github.com/fantuz/OpenTheremin-Bridge/blob/main/docs/firmware-compatibility.md), currently proposed in [bridge PR #5](https://github.com/fantuz/OpenTheremin-Bridge/pull/5).
+`OT_MUTE_AUDIO=1` is also the default. The audio DAC is held at its silent midpoint and wavetable generation is removed from the sample interrupt. Antenna sensing, MIDI, CV, gate, calibration and shared LDAC timing remain active. Audio prompts are skipped entirely in this profile rather than reproduced as silent delays. Set it to 0 in `build.h` to restore normal theremin audio and audible calibration prompts.
+
+The [firmware comparison and timing measurements](docs/firmware-review.md) cover the GaudiLabs and MIDI histories, Arduino builds and simulated UART output. Use the [verification matrix](docs/verification.md) to distinguish emulator evidence from hardware evidence, the [physical smoke-test worksheet](docs/hardware-smoke-test.md) for a board test, and the [release checklist](docs/release-checklist.md) before merging or publishing binaries. The bridge repository owns the reciprocal [firmware compatibility and release-pairing contract](https://github.com/fantuz/OpenTheremin-Bridge/blob/main/docs/firmware-compatibility.md), merged through [bridge PR #5](https://github.com/fantuz/OpenTheremin-Bridge/pull/5) on 11 December 2026.
 
 ### First test on Windows
 
 1. Build for **Arduino Uno** (classic 16 MHz ATmega328P). Start loopMIDI, then run `opentheremin-bridge run --serial COM11 --baud 31250 --midi-out "loopMIDI Port" --monitor decoded`, replacing the endpoint names if needed. The bridge's asserted-DTR default intentionally produces the normal Arduino reset pulse and drains the startup transient for 1.5 seconds. Close Arduino Serial Monitor and every legacy converter first because only one process can own the COM port. Leave `OT_MIDI_THREE_BYTE_ONLY` set to 1 for this first conservative profile.
-2. Open that virtual input in MIDI-OX with channel messages enabled. Once the firmware is running in PLAY, tap the function button to enter MUTE. At the default channel, expect `B1 7B 00` followed by `B1 78 00`. This works independently of antenna calibration. Tap again to play.
+2. Open that virtual input in MIDI-OX with channel messages enabled. Once the firmware is running in PLAY, tap the function button to enter MUTE. At the default channel, expect Note Off `91 nn 00`, All Notes Off `B1 7B 00`, then All Sound Off `B1 78 00`. This works independently of antenna calibration and is sent immediately even if the external sample clock has stopped. Tap again to play.
 3. After calibrating, move one hand at a time. Expect `B1 07 vv` for the loop and `B1 12 vv` for the rod (`vv` is the changing value in hex). If the board has a saved synth setup, use parameter slots 3, 4, 6, 7 and 8 to set channel 2, note lifecycle 0, trigger 127, rod CC18 and loop CC7. The original parameter guide is below.
 4. Release the input in MIDI-OX if necessary. Open MIDI Learn in rekordbox Performance mode, select the virtual port, and learn each as a 7-bit absolute knob/slider. [AlphaTheta MIDI Learn guide](https://cdn.rekordbox.com/files/20241203210623/rekordbox7.0.5_midi_learn_operation_guide_EN.pdf)
 
@@ -258,9 +260,13 @@ However, there is one limitation : The open theremin won't send any RPN message 
 
 You can perform calibration with or without saving your configuration (in both cases antennas are calibrated). If you save a configuration, it will persist after Power OFF-ON cycle. 
 
-Settings use two alternating EEPROM records with a schema version, sequence number, semantic checks and CRC-16. A save invalidates the destination, writes its complete body, commits its magic bytes last, then reads it back and invalidates it again if verification fails. If power fails during a later save, the previous valid record is retained. Old MrDham/V2 settings at bytes 12–31 are erased to `0xFF`; calibration values at bytes 0–11 are not erased.
+Controller settings use two alternating records at EEPROM 32 and 64. Calibration independently uses packed 22-byte `OTC1` records at 96 and 128. Both stores carry a schema version, wrap-aware sequence, semantic checks and CRC-16/CCITT. A save invalidates the alternate destination, writes its body and CRC, commits its four magic bytes last, then compares a full readback. If a write is torn or verification fails, the previous valid generation remains available.
 
-The v2 record protects controller settings only. The 12-byte legacy calibration block at bytes 0–11 retains the original unversioned layout and has no CRC or semantic validation. Preserving it avoids forcing every existing instrument to recalibrate, but a corrupted or incompatible calibration block is outside the v2 fallback guarantee. If calibration behavior is implausible, perform a fresh calibration before diagnosing MIDI mapping.
+Calibration records accept only DAC values 0–4095 and pitch/volume periods 18,824–29,090 timer ticks. When neither `OTC1` slot is valid, bytes 0–11 are read as the old signed layout and accepted only through those same bounds. A valid legacy calibration is used for that boot and migrated without changing or erasing bytes 0–11; if migration fails it remains usable and the next boot retries. Invalid legacy data is not converted into a plausible-looking record: the unit must complete a fresh physical calibration.
+
+Downgrading needs one explicit precaution. Once either `OTC1` slot is valid, this firmware ignores legacy bytes 0–11. An older firmware may recalibrate only that legacy block, but those newer physical values will not supersede the still-valid `OTC1` record when this firmware is installed again. Before returning from such a downgrade, invalidate both `OTC1` slots or perform a fresh calibration with the new firmware; back up EEPROM first.
+
+The calibration search is a bounded bisection over the 12-bit DAC range. It measures both endpoints, requires a bracketed target, allows at most 12 midpoint iterations and rejects invalid, flat, unbracketed or non-monotonic responses. Pitch and volume are committed as one result only after both reach a measured in-tolerance point and their base periods pass the record bounds. A failed or partial run leaves the previous valid calibration untouched.
 
 How to save configuration during calibration:
 
@@ -274,13 +280,15 @@ How to save configuration during calibration:
 
  4. Re-center Pitch & Volume
 
-Keep Pitch and Volume centered to perform calibration without saving configuration. 
+Keep Pitch and Volume centered—or use any positions other than the two opposing endpoint bands—to perform calibration without saving the controller configuration.
 
-The current save test is deliberately strict: the sampled 10-bit Volume value must be below 8 and Pitch must be above 1015 when long-press calibration starts. There is no endpoint snapping in this candidate. A future endpoint-snap change may make worn or imperfect pots easier to use, but it must be measured on real boards and must continue to require the two opposing rails; ordinary center/center calibration must never become a save gesture.
+The settings-save gesture is qualified from nine 10-bit ADC samples of each upper pot. It is accepted only when the Volume median is 0–7 and the Pitch median is 1016–1023. The median rejects isolated ADC spikes while preserving the deliberate fully-left/fully-right gesture; the thresholds are the final eight counts and were selected from measured kit endpoints of Volume 0–2 and Pitch 1019–1023. The two lower menu knobs are not read for this decision. This is not endpoint snapping: ADC values are not rewritten, and a unit whose median cannot reach both bands should be measured and treated as a failed physical gesture test rather than silently widening the release firmware.
+
+The LEDs distinguish outcomes in muted-audio builds: normal Play follows a successful calibration-only run, and two short simultaneous flashes precede Play after a successful settings save. Both LEDs off means calibration or its record verification failed; red only means calibration committed but the requested controller-settings record did not verify. Re-center the upper pots after either operation.
 
 ### Audio output 
 
-Audio is muted in the default controller build. U6 is initialized to its 2048 midpoint and receives no play-mode waveform writes. This greatly reduces flash use and sample-interrupt work. Set `OT_MUTE_AUDIO` to 0 and rebuild for the original audio behavior. Calibration remains functional in muted mode, but its countdown tones are silent; use the LEDs for status.
+Audio is muted in the default controller build. U6 is initialized to its 2048 midpoint and receives no play-mode waveform writes. This greatly reduces flash use and sample-interrupt work. Set `OT_MUTE_AUDIO` to 0 and rebuild for the original audio behavior. Calibration remains functional in muted mode, but its countdown tones and their delays are omitted; use the LEDs for status.
 
 ### CV GATE 
 

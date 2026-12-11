@@ -21,6 +21,9 @@ Complete this worksheet on an OpenTheremin V4 before merging the controller cand
 | Virtual MIDI port | |
 | DIN interface / port / cable | |
 | MIDI monitor and version | |
+| Logic analyzer / UART decoder | |
+| Pre-test EEPROM backup / SHA-256 | |
+| Volume / Pitch endpoint samples and medians | |
 
 ## Safety and preflight
 
@@ -41,6 +44,8 @@ Build or select the shared bridge-safe controller profile:
 OT_MIDI_BAUD=31250
 OT_MIDI_THREE_BYTE_ONLY=1
 OT_MUTE_AUDIO=1
+OT_MIDI_SCHEDULER_TICKS=141
+OT_MIDI_WINDOW_BYTES=12
 ```
 
 - [ ] Compile succeeds; record flash and static RAM use: ____________________.
@@ -82,6 +87,9 @@ Leave OpenTheremin Bridge running on the USB path. Connect the theremin MIDI OUT
 - [ ] The USB-derived and DIN-derived captures have the same bytes and order. Their host timestamps need not match exactly.
 - [ ] Repeated PLAY/MUTE taps produce no truncated, reordered or stuck messages.
 - [ ] With a logic analyzer or oscilloscope, MCU TX idles high and uses approximately 32 microseconds per bit.
+- [ ] With hands initially steady, a MUTE request is one complete nine-byte Note Off / CC123 / CC120 transaction; normal scheduled output does not append immediately after it.
+- [ ] In a separate sustained-controller trace with no button action, each scheduler visit contributes at most 12 complete MIDI bytes. Any 14-bit rod MSB/LSB pair remains adjacent and in that order.
+- [ ] Under simultaneous loop, rod and pitch motion, continuous values may skip intermediate positions, but Note Off, panic and note-start/legato transactions remain complete and ordered.
 - [ ] If bytes exist on MCU TX but not at the interface, the failure is recorded against the output circuit, connector, cable direction or receiver rather than the encoder.
 
 Observed DIN bytes / electrical notes:
@@ -90,12 +98,16 @@ Observed DIN bytes / electrical notes:
 
 ```
 
+Use the MCU-TX logic-analyzer trace for the 12-byte wire-budget gate. CH340, bridge, loopMIDI and MIDI-OX buffering can merge events or change host timestamps and therefore cannot prove scheduler burst length.
+
 ## D. Calibration and default controllers
 
 Warm the instrument in its intended physical location. Put both Pitch and Volume pots at their center positions before the long press. Center/center is the deliberate **calibrate without saving settings** gesture.
 
 - [ ] Hold Function until calibration starts, then release as directed by the LEDs.
 - [ ] Muted-audio builds give no countdown tones; the LED sequence completes normally.
+- [ ] A successful calibration-only run returns to the normal Play indication; both LEDs off is a test failure and the previous calibration remains active.
+- [ ] Power-cycle once; the instrument loads the newly verified calibration without a forced recovery loop or implausible DAC/period behavior.
 - [ ] Return to PLAY and move only the loop hand. MIDI-OX shows channel-2 CC7: `B1 07 vv`.
 - [ ] Move only the rod hand. MIDI-OX shows channel-2 CC18: `B1 12 vv`.
 - [ ] No Note On or Pitch Bend is generated with the fresh default trigger of 127 and lifecycle flags off.
@@ -124,18 +136,24 @@ Enter MUTE before editing parameters. The Register knob selects the sector; the 
 - [ ] Changing loop or rod CC causes the current controller value to appear on the new assignment without requiring a second hand movement.
 - [ ] Returning from MUTE does not revive a stale note lifecycle.
 
-## F. Save gesture and power-cycle recovery
+## F. Save gesture, calibration records and power-cycle recovery
 
-Choose a harmless, observable setting change and record it: ____________________. Perform this section only when overwriting the saved controller setup is acceptable.
+Choose a harmless, observable setting change and record it: ____________________. Perform this section only when overwriting the saved controller setup is acceptable. Back up the full EEPROM first and record its checksum in the test record; bytes 0–11 are a non-destructive legacy migration source and must not be casually replaced.
 
 - [ ] Turn Volume fully left and Pitch fully right **before** starting long-press calibration.
-- [ ] The actual ADC endpoints are known or measured to satisfy Volume `< 8` and Pitch `> 1015`.
-- [ ] Calibration completes and the board returns to PLAY.
+- [ ] Record nine ADC samples per upper pot using a separately labelled diagnostic build or equivalent fixture. Volume samples: ____________________. Pitch samples: ____________________.
+- [ ] The sorted-sample medians satisfy Volume 0–7 and Pitch 1016–1023. Volume median: ______. Pitch median: ______.
+- [ ] Calibration completes and a short both-LED confirmation reports that the requested controller-settings save also verified.
 - [ ] Power-cycle; the chosen setting is restored from a valid v2 record.
+- [ ] An EEPROM readback contains a valid 22-byte `OTC1` calibration record at address 96 or 128; its DACs are 0–4095 and both periods are 18,824–29,090 ticks.
+- [ ] A second successful calibration writes the alternate calibration slot with the next sequence while the prior valid generation remains recoverable.
+- [ ] Bytes 0–11 match the pre-test backup; successful new-format saves do not erase or rewrite the legacy source.
 - [ ] Repeat center/center calibration with a different unsaved temporary setting; after power-cycle, the previous saved setting still wins.
 - [ ] Restore the intended release/user setup and save it once more.
 
-Endpoint snapping is not part of this candidate. If either pot cannot reach the final eight ADC counts, record its observed endpoint and treat that as evidence for the tracked endpoint-tolerance improvement; do not broaden the gesture during a release test. Any future tolerance must retain opposing-rail directionality and leave center/center as no-save.
+The firmware takes nine samples and uses each median; it does not decide from one ADC conversion. Endpoint snapping is not part of this candidate. If either median cannot enter its final-eight-count band, record all samples and fail the physical save-gesture gate rather than broadening the release image. Any other upper-pot positions perform calibration only, and the lower two menu knobs are irrelevant to the save decision.
+
+To validate upgrade migration on hardware, use only a sacrificial or fully backed-up test EEPROM. Begin with a semantically valid legacy block at 0–11 and erased/invalid slots at 96 and 128, then boot once. Verify that the instrument uses the legacy values, creates one valid `OTC1` record, and leaves bytes 0–11 byte-for-byte unchanged. Restore the owner's intended EEPROM afterward. Corrupt-record, torn-write and sequence-wrap permutations remain deterministic emulator gates; do not simulate a power cut on a valued instrument.
 
 ## G. Optional standards-aware variable-length profile
 
@@ -144,7 +162,8 @@ Flash a separately labelled image with `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE
 - [ ] USB through OpenTheremin Bridge decodes standard CC, Note, Pitch Bend and two-byte Channel Pressure.
 - [ ] Enable aftertouch in lifecycle sector 4; the USB monitor receives `D1 vv` on channel 2 and the following message remains correctly framed.
 - [ ] If physical MIDI OUT support is claimed, repeat the same checks independently through the DIN receiver.
-- [ ] Sustained 14-bit rod and expressive lifecycle motion does not lose Note Off or panic messages.
+- [ ] Sustained 14-bit rod and expressive lifecycle motion coalesces continuous values when necessary but does not split the six-byte rod pair or lose Note Off/panic messages.
+- [ ] A wire-level stress capture still observes the 12-byte scheduled-visit ceiling; the optional two-byte pressure slot makes progress without starving loop, rod or bend updates.
 
 This profile proves standard variable-length framing only on each path actually tested. It does not change the shared electrical UART into two independently clocked transports.
 
@@ -165,14 +184,18 @@ Do not compare the 115,200 wire time alone with DIN. CH340 buffering, Windows sc
 | Default build / flash | Pass / Fail / Not run | |
 | USB serial 31,250 | Pass / Fail / Host blocked | |
 | Physical DIN 31,250 | Pass / Fail / Not fitted | |
+| Twelve-byte UART scheduler | Pass / Fail | |
 | Calibration / default CCs | Pass / Fail | |
 | Menu and lifecycle | Pass / Fail | |
-| Save / power cycle | Pass / Fail | |
+| Median save gesture / power cycle | Pass / Fail | |
+| Calibration slots / legacy migration | Pass / Fail / Emulator only | |
 | Variable-length USB bridge | Pass / Fail / Not run | |
 | Variable-length physical DIN | Pass / Fail / Not fitted | |
 | USB-only 115,200 | Pass / Fail / Not run | |
 
 Overall decision: **PASS / FAIL / CONDITIONAL**
+
+A final hardware-release PASS requires the default USB path, calibration, nine-sample endpoint gesture, settings/calibration power-cycle recovery and MCU-TX scheduler trace to pass. Physical DIN and the variable-length profile may be marked unverified only when the release notes omit those support claims. Legacy migration may use the backed-up hardware procedure above or be declared emulator-only in a pre-release; a final upgrade claim requires the physical migration row.
 
 Open follow-ups and observations:
 
