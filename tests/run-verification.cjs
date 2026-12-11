@@ -9,6 +9,10 @@ const path = require('node:path');
 const repoRoot = path.resolve(__dirname, '..');
 const sketchPath = path.join(repoRoot, 'Software', 'Open_Theremin_V4');
 const harnessPath = path.join(__dirname, 'check-midi.cjs');
+const calibrationLogicSketchPath = path.join(__dirname, 'calibration_logic_test');
+const calibrationLogicHarnessPath = path.join(__dirname, 'check-calibration-logic.cjs');
+const calibrationStoreHarnessPath = path.join(__dirname, 'check-calibration-store.cjs');
+const calibrationTimeoutHarnessPath = path.join(__dirname, 'check-calibration-timeout.cjs');
 const defaultBuildRoot = path.join(__dirname, '.build');
 
 function failUsage(message) {
@@ -65,6 +69,14 @@ function hexPathFor(profile) {
   return path.join(buildPathFor(profile), 'Open_Theremin_V4.ino.hex');
 }
 
+function calibrationLogicBuildPath() {
+  return path.join(buildRoot, 'calibration-logic');
+}
+
+function calibrationLogicHexPath() {
+  return path.join(calibrationLogicBuildPath(), 'calibration_logic_test.ino.hex');
+}
+
 function compile(profile) {
   const profileBuildPath = buildPathFor(profile);
   fs.mkdirSync(profileBuildPath, {recursive: true});
@@ -84,6 +96,23 @@ function compile(profile) {
     'Arduino CLI did not produce the expected HEX: ' + hexPathFor(profile));
 }
 
+function compileCalibrationLogic() {
+  const outputPath = calibrationLogicBuildPath();
+  fs.mkdirSync(outputPath, {recursive: true});
+  runCommand(process.env.ARDUINO_CLI || 'arduino-cli', [
+    'compile',
+    '--fqbn', 'arduino:avr:uno',
+    '--warnings', 'all',
+    '--clean',
+    '--build-path', outputPath,
+    '--build-property', `compiler.cpp.extra_flags=-I${sketchPath}`,
+    calibrationLogicSketchPath,
+  ], 'compile calibration logic test');
+  assert(fs.existsSync(calibrationLogicHexPath()),
+    'Arduino CLI did not produce the calibration logic test HEX: '
+      + calibrationLogicHexPath());
+}
+
 function verify(profileName, baud, options, label) {
   const profile = buildProfiles.find(candidate => candidate.name === profileName);
   assert(profile, 'Unknown build profile: ' + profileName);
@@ -95,9 +124,19 @@ function verify(profileName, baud, options, label) {
 
 if (!skipBuild) {
   for (const profile of buildProfiles) compile(profile);
+  compileCalibrationLogic();
 } else {
   console.log('Using prebuilt HEX files under ' + buildRoot);
 }
+
+assert(fs.existsSync(calibrationLogicHexPath()),
+  'Missing prebuilt calibration logic test HEX: ' + calibrationLogicHexPath());
+runCommand(process.execPath, [calibrationLogicHarnessPath, calibrationLogicHexPath()],
+  'calibration logic: deterministic AVR tests');
+runCommand(process.execPath, [calibrationStoreHarnessPath, hexPathFor(buildProfiles[0])],
+  'calibration store: interrupted-write and retry tests');
+runCommand(process.execPath, [calibrationTimeoutHarnessPath, hexPathFor(buildProfiles[0])],
+  'calibration: missing reference-clock timeout and rollback');
 
 const defaultCases = Object.freeze([
   Object.freeze({label: 'fresh defaults', options: []}),
@@ -113,6 +152,18 @@ const defaultCases = Object.freeze([
   Object.freeze({label: 'sequence wrap selection', options: ['--wrap']}),
   Object.freeze({label: 'equal-sequence tie break', options: ['--tie']}),
   Object.freeze({label: 'legacy settings erasure', options: ['--legacy']}),
+  Object.freeze({label: 'valid calibration record', options: ['--cal-valid']}),
+  Object.freeze({label: 'CRC-corrupt calibration record', options: ['--cal-bad-crc']}),
+  Object.freeze({label: 'invalid calibration magic', options: ['--cal-bad-magic']}),
+  Object.freeze({label: 'invalid calibration version', options: ['--cal-bad-version']}),
+  Object.freeze({label: 'invalid calibration payload size', options: ['--cal-bad-size']}),
+  Object.freeze({label: 'semantically invalid calibration', options: ['--cal-bad-semantic']}),
+  Object.freeze({label: 'torn newer calibration fallback', options: ['--cal-torn']}),
+  Object.freeze({label: 'newer dual calibration-slot selection', options: ['--cal-dual']}),
+  Object.freeze({label: 'calibration sequence wrap selection', options: ['--cal-wrap']}),
+  Object.freeze({label: 'equal calibration sequence tie break', options: ['--cal-tie']}),
+  Object.freeze({label: 'legacy calibration migration', options: ['--cal-legacy']}),
+  Object.freeze({label: 'invalid legacy calibration safe defaults', options: ['--cal-invalid-legacy']}),
   Object.freeze({label: 'strict scheduler phase sweep', options: ['--sweep']}),
   Object.freeze({
     label: 'active channel change and selector latch',
@@ -132,5 +183,10 @@ verify('native-din', 31250, ['--saved', '--variable-length'],
   'native DIN: variable-length channel pressure');
 verify('native-din', 31250, ['--variable-length', '--aftertouch-toggle'],
   'native DIN: stationary Channel Pressure enable and release');
+verify('default', 31250, ['--stress-default'],
+  'default: one-second scheduler stress');
+verify('native-din', 31250,
+  ['--saved', '--variable-length', '--stress-expressive'],
+  'native DIN: 32-phase expressive scheduler stress');
 
 console.log('\nAll firmware verification profiles passed.');
