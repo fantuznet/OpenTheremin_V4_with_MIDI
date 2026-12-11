@@ -7,6 +7,8 @@
 #include "ihandlers.h"
 #include "timer.h"
 #include "EEPROM.h"
+#include "calibration_logic.h"
+#include "calibration_store.h"
 #include <stddef.h>
 
 // Accelerate calibration.
@@ -14,7 +16,6 @@
 // Uncommenting the following line will have following consequences:
 //    Accelerate each calibration step 10 times for pitch and 5 times for volume. 
 //    Extend tolerance on volume calibration. 
-//    EEPROM saving of calibration values will be performed only once in a session  
 //#define _FAST_CALL
 
 // Reduce output impedance of gate. 
@@ -70,18 +71,143 @@ struct __attribute__((packed)) SettingsRecord
 static_assert(sizeof(SettingsPayload) == 15, "Unexpected settings payload layout");
 static_assert(sizeof(SettingsRecord) == 25, "Unexpected settings record layout");
 
-#ifdef _FAST_CALL
-static int16_t ever_calibrated = 0;
-#endif 
-
-
 static int32_t pitchCalibrationBase = 0;
-static int32_t pitchCalibrationBaseFreq = 0;
-static int32_t pitchCalibrationConstant = 0;
-static int32_t pitchSensitivityConstant = 70000;
 static int16_t pitchDAC = 0;
 static int16_t volumeDAC = 0;
-static float qMeasurement = 0;
+
+enum CalibrationUiState : uint8_t
+{
+  CAL_UI_NORMAL = 0,
+  CAL_UI_RECALIBRATION_REQUIRED,
+  CAL_UI_CALIBRATION_FAILED,
+  CAL_UI_SETTINGS_SAVE_FAILED
+};
+static CalibrationUiState calibrationUiState = CAL_UI_NORMAL;
+static const uint16_t CALIBRATION_HOLD_MS = 2080;
+static bool calibrationButtonTimerActive = false;
+
+// Timer2 is otherwise unused by the firmware. Long foreground waits use it as
+// a /1024 polled deadline so no Arduino Timer0 overflow or Timer2 ISR can
+// preempt the 31.25 kHz sample interrupt. Every user saves and restores the
+// complete Timer2 run configuration; callers deliberately do not nest.
+struct PolledTimer2State
+{
+  uint8_t savedControlA;
+  uint8_t savedControlB;
+  uint8_t savedCounter;
+  uint8_t savedInterruptMask;
+  uint16_t overflows;
+  uint16_t deadlineTicks;
+  bool active;
+};
+static PolledTimer2State polledTimer2 = {};
+
+static bool startPolledTimer2Deadline(uint16_t milliseconds)
+{
+  if (polledTimer2.active) return false;
+
+  const uint32_t ticks =
+      ((uint32_t)milliseconds * (F_CPU / 1024UL) + 999UL) / 1000UL;
+  polledTimer2.deadlineTicks = ticks > UINT16_MAX
+      ? UINT16_MAX : static_cast<uint16_t>(ticks);
+  polledTimer2.overflows = 0;
+
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    polledTimer2.savedControlA = TCCR2A;
+    polledTimer2.savedControlB = TCCR2B;
+    polledTimer2.savedCounter = TCNT2;
+    polledTimer2.savedInterruptMask = TIMSK2;
+
+    TCCR2B = 0;
+    TIMSK2 = 0;
+    TCCR2A = 0;
+    TCNT2 = 0;
+    TIFR2 = _BV(TOV2);
+    TCCR2B = _BV(CS22) | _BV(CS21) | _BV(CS20); // CPU clock /1024.
+  }
+  polledTimer2.active = true;
+  return true;
+}
+
+static bool polledTimer2DeadlineExpired()
+{
+  if (!polledTimer2.active) return true;
+
+  uint16_t overflows;
+  uint8_t counter;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    counter = TCNT2;
+    if (TIFR2 & _BV(TOV2))
+    {
+      TIFR2 = _BV(TOV2);
+      if (polledTimer2.overflows != UINT16_MAX)
+        ++polledTimer2.overflows;
+      // Re-read after accounting for the wrap so the two parts are coherent.
+      counter = TCNT2;
+    }
+    overflows = polledTimer2.overflows;
+  }
+  const uint32_t elapsed = (uint32_t)overflows * 256UL + counter;
+  return elapsed >= polledTimer2.deadlineTicks;
+}
+
+static void stopPolledTimer2Deadline()
+{
+  if (!polledTimer2.active) return;
+
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR2B = 0;
+    TIMSK2 = 0;
+    TIFR2 = _BV(TOV2);
+    TCNT2 = polledTimer2.savedCounter;
+    TCCR2A = polledTimer2.savedControlA;
+    TCCR2B = polledTimer2.savedControlB;
+    TIMSK2 = polledTimer2.savedInterruptMask;
+  }
+  polledTimer2.active = false;
+}
+
+static void startTimer1Measurement(uint8_t clockSelect)
+{
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR1B = 0;
+    TCNT1 = 0;
+    timer_overflow_counter = 0;
+    TIFR1 = _BV(TOV1);
+    TCCR1B = clockSelect;
+  }
+}
+
+static void abortTimer1Measurement()
+{
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR1B = 0;
+    TIFR1 = _BV(TOV1);
+  }
+}
+
+static uint32_t stopAndReadTimer1Measurement()
+{
+  uint16_t counter;
+  uint16_t overflows;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR1B = 0;
+    counter = TCNT1;
+    overflows = timer_overflow_counter;
+    // An overflow which occurred after the last ISR but before the atomic stop
+    // is represented only by its pending flag.
+    if ((TIFR1 & _BV(TOV1)) && overflows != UINT16_MAX)
+      ++overflows;
+    TIFR1 = _BV(TOV1);
+  }
+  return counter + 65536UL * overflows;
+}
 
 static int32_t volCalibrationBase = 0;
 
@@ -130,6 +256,8 @@ static uint32_t rod_cc_scale = 128;
 static bool refresh_midi_loop_cc = true;
 static bool refresh_midi_rod_cc = true;
 static bool refresh_midi_aftertouch = true;
+static uint8_t midi_controller_cursor = 0;
+static bool reserve_midi_rod_pair = false;
 
 static inline void requestMidiControllerRefresh()
 {
@@ -300,8 +428,25 @@ void Application::setup()
   SPImcpDACmute();
 #endif
 
-  EEPROM.get(0, pitchDAC);
-  EEPROM.get(2, volumeDAC);
+  CalibrationStore::Payload storedCalibration;
+  const CalibrationStore::LoadResult calibrationLoad =
+      CalibrationStore::load(storedCalibration);
+  if (calibrationLoad == CalibrationStore::LOAD_NONE)
+  {
+    // Do not manufacture an apparently valid EEPROM record from corrupt or
+    // erased bytes. These conservative in-RAM values keep the unit operable
+    // until the user performs a successful calibration.
+    storedCalibration.pitchDac = 2048;
+    storedCalibration.volumeDac = 2048;
+    storedCalibration.pitchPeriod = 22857;
+    storedCalibration.volumePeriod = 22857;
+    calibrationUiState = CAL_UI_RECALIBRATION_REQUIRED;
+  }
+
+  pitchDAC = storedCalibration.pitchDac;
+  volumeDAC = storedCalibration.volumeDac;
+  pitchCalibrationBase = storedCalibration.pitchPeriod;
+  volCalibrationBase = storedCalibration.volumePeriod;
 
   SPImcpDAC2Asend(pitchDAC);
   SPImcpDAC2Bsend(volumeDAC);
@@ -309,11 +454,16 @@ void Application::setup()
   initialiseTimer();
   initialiseInterrupts();
 
-  EEPROM.get(4, pitchCalibrationBase);
-  EEPROM.get(8, volCalibrationBase);
-
   init_parameters();
   midi_setup();
+
+  if (calibrationUiState == CAL_UI_RECALIBRATION_REQUIRED)
+  {
+    // Both LEDs at startup mean EEPROM calibration was unusable. Playing uses
+    // safe defaults; a successful long-press calibration clears the warning.
+    HW_LED1_ON;
+    HW_LED2_ON;
+  }
 }
 
 void Application::initialiseTimer()
@@ -328,64 +478,100 @@ void Application::initialiseInterrupts()
 
 void Application::InitialisePitchMeasurement()
 {
-  ihInitialisePitchMeasurement();
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    ihInitialisePitchMeasurement();
+    TCCR1B = 0;
+    TIFR1 = _BV(TOV1);
+  }
 }
 
 void Application::InitialiseVolumeMeasurement()
 {
-  ihInitialiseVolumeMeasurement();
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    ihInitialiseVolumeMeasurement();
+    // Start both counters together inside GetVolumeMeasurement. Compare at
+    // zero counts a completed 256-edge wrap, rather than pre-counting at 255.
+    TCCR0B = 0;
+    TCCR1B = 0;
+    OCR0A = 0;
+    TCNT0 = 0;
+    timer_overflow_counter = 0;
+    TIFR0 = _BV(OCF0A) | _BV(TOV0);
+    TIFR1 = _BV(TOV1);
+  }
 }
 
-unsigned long Application::GetQMeasurement()
+bool Application::GetQMeasurement(uint32_t &measurement)
 {
-  int qn = 0;
-
-  TCCR1B = (1 << CS10);
+  if (!startPolledTimer2Deadline(2000)) return false;
+  abortTimer1Measurement();
 
   while (!(PIND & (1 << PORTD3)))
-    ;
+  {
+    if (polledTimer2DeadlineExpired())
+    {
+      abortTimer1Measurement();
+      stopPolledTimer2Deadline();
+      return false;
+    }
+  }
   while ((PIND & (1 << PORTD3)))
-    ;
+  {
+    if (polledTimer2DeadlineExpired())
+    {
+      abortTimer1Measurement();
+      stopPolledTimer2Deadline();
+      return false;
+    }
+  }
 
-  TCNT1 = 0;
-  timer_overflow_counter = 0;
-  while (qn < 31250)
+  startTimer1Measurement(_BV(CS10));
+  for (uint16_t edge = 0; edge < 31250; ++edge)
   {
     while (!(PIND & (1 << PORTD3)))
-      ;
-    qn++;
+    {
+      if (polledTimer2DeadlineExpired())
+      {
+        abortTimer1Measurement();
+        stopPolledTimer2Deadline();
+        return false;
+      }
+    }
     while ((PIND & (1 << PORTD3)))
-      ;
-  };
+    {
+      if (polledTimer2DeadlineExpired())
+      {
+        abortTimer1Measurement();
+        stopPolledTimer2Deadline();
+        return false;
+      }
+    }
+  }
 
-  TCCR1B = 0;
-
-  unsigned long frequency = TCNT1;
-  unsigned long temp = 65536 * (unsigned long)timer_overflow_counter;
-  frequency += temp;
-
-  return frequency;
+  measurement = stopAndReadTimer1Measurement();
+  stopPolledTimer2Deadline();
+  // The nominal result is 16,000,000 CPU clocks for one second. Reject a
+  // missing, doubled, or grossly unstable sample clock before deriving target
+  // oscillator frequencies from it.
+  return measurement >= 8000000UL && measurement <= 24000000UL;
 }
 
 unsigned long Application::GetPitchMeasurement()
 {
-  TCNT1 = 0;
-  timer_overflow_counter = 0;
-  TCCR1B = (1 << CS12) | (1 << CS11) | (1 << CS10);
-
 #ifndef _FAST_CALL
-  delay(1000);
+  const uint16_t measurementMs = 1000;
 #endif 
 #ifdef _FAST_CALL
-  delay(100);
+  const uint16_t measurementMs = 100;
 #endif 
 
-
-  TCCR1B = 0;
-
-  unsigned long frequency = TCNT1;
-  unsigned long temp = 65536 * (unsigned long)timer_overflow_counter;
-  frequency += temp;
+  if (!startPolledTimer2Deadline(measurementMs)) return 0;
+  startTimer1Measurement(_BV(CS12) | _BV(CS11) | _BV(CS10));
+  while (!polledTimer2DeadlineExpired()) {}
+  const uint32_t frequency = stopAndReadTimer1Measurement();
+  stopPolledTimer2Deadline();
 
 #ifndef _FAST_CALL
   return frequency;
@@ -397,25 +583,45 @@ unsigned long Application::GetPitchMeasurement()
 
 unsigned long Application::GetVolumeMeasurement()
 {
-  timer_overflow_counter = 0;
-
-  TCNT0 = 0;
+  uint8_t counter;
+  uint16_t overflows;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR0B = 0;
+    TCCR1B = 0;
+    OCR0A = 0;
+    TCNT0 = 0;
 #ifndef _FAST_CALL
-  TCNT1 = 49911;
+    TCNT1 = 49911;
 #endif 
 #ifdef _FAST_CALL
-  TCNT1 = 62411; 
+    TCNT1 = 62411;
 #endif 
-  TCCR0B = (1 << CS02) | (1 << CS01) | (1 << CS00); // //External clock source on T0 pin. Clock on rising edge.
-  TIFR1 = (1 << TOV1);                              //Timer1 INT Flag Reg: Clear Timer Overflow Flag
+    timer_overflow_counter = 0;
+    TIFR0 = _BV(OCF0A) | _BV(TOV0);
+    TIFR1 = _BV(TOV1);
+    // Timer0 counts rising edges on T0; Timer1 provides the one-second gate.
+    TCCR0B = _BV(CS02) | _BV(CS01) | _BV(CS00);
+    TCCR1B = _BV(CS12) | _BV(CS10); // CPU clock /1024.
+  }
 
-  while (!(TIFR1 & ((1 << TOV1))))
-    ;                                                         // on Timer 1 overflow (1s)
-  TCCR0B = 0;                                                 // Stop TimerCounter 0
-  unsigned long frequency = TCNT0;                            // get counter 0 value
-  unsigned long temp = (unsigned long)timer_overflow_counter; // and overflow counter
+  while (!(TIFR1 & _BV(TOV1))) {}
 
-  frequency += temp * 256;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    TCCR1B = 0;
+    TCCR0B = 0;
+    counter = TCNT0;
+    overflows = timer_overflow_counter;
+    // OCR0A=0 marks the completed 255->0 wrap. If its ISR has not run yet,
+    // include the pending high word before clearing the flag.
+    if ((TIFR0 & _BV(OCF0A)) && overflows != UINT16_MAX)
+      ++overflows;
+    TIFR0 = _BV(OCF0A) | _BV(TOV0);
+    TIFR1 = _BV(TOV1);
+  }
+
+  const uint32_t frequency = counter + (uint32_t)overflows * 256UL;
 
 #ifndef _FAST_CALL
   return frequency;
@@ -451,7 +657,10 @@ mloop: // Main loop avoiding the GCC "optimization"
   
   if (_state == PLAYING && HW_BUTTON_PRESSED)
   {
-
+    // The long-press deadline is independent from both the external sample
+    // clock and Arduino's interrupt-driven Timer0 timebase.
+    calibrationButtonTimerActive =
+        startPolledTimer2Deadline(CALIBRATION_HOLD_MS);
     resetTimer();
     _state = CALIBRATING;
     _mode = nextMode();
@@ -467,49 +676,94 @@ mloop: // Main loop avoiding the GCC "optimization"
     {
       HW_LED1_OFF;
       HW_LED2_ON;
-      _midistate = MIDI_STOP;
+      // Mute is safety traffic, so do not defer it to the INT1-driven MIDI
+      // scheduler. If the external sample clock has stopped, a queued panic
+      // would otherwise never reach the receiver.
+      midi_panic(midi_channel);
+      _midistate = MIDI_MUTE;
     };
     // playModeSettingSound();
   }
 
   if (_state == CALIBRATING && HW_BUTTON_RELEASED)
   {
-
+    if (calibrationButtonTimerActive)
+    {
+      stopPolledTimer2Deadline();
+      calibrationButtonTimerActive = false;
+    }
     _state = PLAYING;
   };
 
-  if (_state == CALIBRATING && timerExpired(65000))
+  if (_state == CALIBRATING
+      && calibrationButtonTimerActive
+      && polledTimer2DeadlineExpired())
   {
-    // Send current note off, all note off and all sound off
-    midi_msg_send(midi_channel, 0x90, old_midi_note, 0);
-    midi_msg_send(midi_channel, 0xB0, 0x7B, 0x00);
-    midi_msg_send(midi_channel, 0xB0, 0x78, 0x00);
+    // Calibration and prompt helpers reuse Timer2, so end the button deadline
+    // before any of them can start. No polled deadline is ever nested.
+    stopPolledTimer2Deadline();
+    calibrationButtonTimerActive = false;
+    uint16_t volumeSamples[CAL_SAVE_SAMPLE_COUNT];
+    uint16_t pitchSamples[CAL_SAVE_SAMPLE_COUNT];
+    for (uint8_t sample = 0; sample < CAL_SAVE_SAMPLE_COUNT; ++sample)
+    {
+      // Interleave the two upper controls so both medians represent the same
+      // short interval. The lower menu row is deliberately never consulted.
+      volumeSamples[sample] = analogRead(VOLUME_POT);
+      pitchSamples[sample] = analogRead(PITCH_POT);
+    }
+    const bool settingsSaveRequested = calibrationSettingsSaveGesture(
+        volumeSamples, pitchSamples);
+
+    midi_panic(midi_channel);
     
     HW_LED1_ON;
     HW_LED2_ON;
 
     playStartupSound();
 
-    calibrate_pitch();
-    calibrate_volume();
+    const bool calibrationSaved = calibrate();
+    if (calibrationSaved) playCalibratingCountdownSound();
 
-    initialiseTimer();
-    initialiseInterrupts();
-
-    playCalibratingCountdownSound();
-    calibrate();
-
-#ifdef _FAST_CALL
-    ever_calibrated = 1;
-#endif 
-    
-    if ((volumePotValue < 8) && (pitchPotValue > 1015))
-    {
-      save_parameters (); 
-    }
+    const bool settingsSaved = !settingsSaveRequested
+        || (calibrationSaved && save_parameters());
 
     _mode = NORMAL;
-    HW_LED2_OFF;
+    if (calibrationSaved && settingsSaved)
+    {
+      calibrationUiState = CAL_UI_NORMAL;
+      if (settingsSaveRequested)
+      {
+        // Two short simultaneous flashes distinguish calibration+settings-save
+        // from the steady calibration-only success indication.
+        for (uint8_t flash = 0; flash < 2; ++flash)
+        {
+          HW_LED1_ON;
+          HW_LED2_ON;
+          delay_NOP(22158);
+          HW_LED1_OFF;
+          HW_LED2_OFF;
+          delay_NOP(22158);
+        }
+      }
+      HW_LED1_ON;
+      HW_LED2_OFF;
+    }
+    else if (!calibrationSaved)
+    {
+      // Both off: tuning/capture/calibration-record failure.
+      calibrationUiState = CAL_UI_CALIBRATION_FAILED;
+      HW_LED1_OFF;
+      HW_LED2_OFF;
+    }
+    else
+    {
+      // Red only: calibration committed but the requested settings record did
+      // not verify. The previous settings record remains active.
+      calibrationUiState = CAL_UI_SETTINGS_SAVE_FAILED;
+      HW_LED1_OFF;
+      HW_LED2_ON;
+    }
 
     while (HW_BUTTON_PRESSED)
       ; // NOP
@@ -630,7 +884,7 @@ mloop: // Main loop avoiding the GCC "optimization"
 
   // The earliest update remains at tick 141 (4.512 ms). Count ticks during MIDI output
   // towards the next update, including time spent waiting for UART buffer space.
-  const uint16_t elapsedMidiTicks = takeMidiTicksIfDue(141);
+  const uint16_t elapsedMidiTicks = takeMidiTicksIfDue(OT_MIDI_SCHEDULER_TICKS);
   if (elapsedMidiTicks != 0)
   {
     midi_application(elapsedMidiTicks);
@@ -639,194 +893,161 @@ mloop: // Main loop avoiding the GCC "optimization"
   goto mloop; // End of main loop
 }
 
-void Application::calibrate()
+bool Application::captureCalibrationBases(
+    uint32_t &pitchPeriod,
+    uint32_t &volumePeriod)
 {
-  uint16_t period;
-  resetTimer();
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    pitchValueAvailable = false;
-    pitch_counter_l = pitch_counter;
-  }
-  while (!pitchValueAvailable && timerUnexpiredMillis(10))
-    ; // Keep the original timeout and latest-period fallback.
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    period = pitch;
-  }
-  pitchCalibrationBase = period;
-  pitchCalibrationBaseFreq = period ? FREQ_FACTOR / period : 0;
-  pitchCalibrationConstant = FREQ_FACTOR / pitchSensitivityConstant / 2 + 200;
+  if (!startPolledTimer2Deadline(50)) return false;
+  uint16_t pitchSample = 0;
+  uint16_t volumeSample = 0;
+  bool havePitch = false;
+  bool haveVolume = false;
 
-  resetTimer();
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+  {
+    pitchValueAvailable = false;
     volumeValueAvailable = false;
+    pitch_counter_l = pitch_counter;
     vol_counter_l = vol_counter;
   }
-  while (!volumeValueAvailable && timerUnexpiredMillis(10))
-    ;
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    period = vol;
+
+  while (!(havePitch && haveVolume) && !polledTimer2DeadlineExpired())
+  {
+    if (!havePitch)
+      havePitch = takeCapture(pitch, pitchValueAvailable, pitchSample);
+    if (!haveVolume)
+      haveVolume = takeCapture(vol, volumeValueAvailable, volumeSample);
   }
-  volCalibrationBase = period;
+  stopPolledTimer2Deadline();
 
-#ifdef _FAST_CALL
-if (ever_calibrated == 0)
-{
-#endif 
-  EEPROM.put(4, pitchCalibrationBase);
-  EEPROM.put(8, volCalibrationBase);
-#ifdef _FAST_CALL
-}
-#endif 
-
+  if (!(havePitch && haveVolume)) return false;
+  pitchPeriod = pitchSample;
+  volumePeriod = volumeSample;
+  return true;
 }
 
-void Application::calibrate_pitch()
+bool Application::calibrate()
 {
-  static int16_t pitchXn0 = 0;
-  static int16_t pitchXn1 = 0;
-  static int16_t pitchXn2 = 0;
-  static float q0 = 0;
-  static long pitchfn0 = 0;
-  static long pitchfn1 = 0;
-  static long pitchfn = 0;
-  
-  // limit the number of calibration iteration to 12 
-  // the algorythm used is normaly faster than dichotomy which normaly finds a 12Bit number in 12 iterations max
-  static uint16_t l_iteration_pitch = 0;
-
+  const CalibrationStore::Payload previous = {
+      static_cast<uint16_t>(pitchDAC),
+      static_cast<uint16_t>(volumeDAC),
+      static_cast<uint32_t>(pitchCalibrationBase),
+      static_cast<uint32_t>(volCalibrationBase)
+  };
+  CalibrationStore::Payload candidate = previous;
+  uint32_t qTicks = 0;
 
   HW_LED1_ON;
   HW_LED2_ON;
-
   InitialisePitchMeasurement();
   interrupts();
   SPImcpDACinit();
 
-  qMeasurement = GetQMeasurement(); // Measure Arudino clock frequency
+  bool success = GetQMeasurement(qTicks)
+      && calibrate_pitch(qTicks, candidate.pitchDac)
+      && calibrate_volume(qTicks, candidate.volumeDac);
 
-  q0 = (16000000 / qMeasurement * 500000); //Calculated set frequency based on Arudino clock frequency
+  // Always restore the play timers and external capture interrupts, even when
+  // a tuning stage failed.
+  initialiseTimer();
+  initialiseInterrupts();
 
-  pitchXn0 = 0;
-  pitchXn1 = 4095;
-
-  pitchfn = q0 - PitchFreqOffset; // Add offset calue to set frequency
-
-
-  SPImcpDAC2Bsend(1600);
-
-  SPImcpDAC2Asend(pitchXn0);
-  delay(100);
-  pitchfn0 = GetPitchMeasurement();
-
-  SPImcpDAC2Asend(pitchXn1);
-  delay(100);
-  pitchfn1 = GetPitchMeasurement();
-
-
-
-  l_iteration_pitch = 0;
-  while ((abs(pitchfn0 - pitchfn1) > PitchCalibrationTolerance) && (l_iteration_pitch < 12))
-  { // max allowed pitch frequency offset
-
-    SPImcpDAC2Asend(pitchXn0);
-    delay(100);
-    pitchfn0 = GetPitchMeasurement() - pitchfn;
-
-    SPImcpDAC2Asend(pitchXn1);
-    delay(100);
-    pitchfn1 = GetPitchMeasurement() - pitchfn;
-
-    pitchXn2 = pitchXn1 - ((pitchXn1 - pitchXn0) * pitchfn1) / (pitchfn1 - pitchfn0); // new DAC value
-    
-    pitchXn0 = pitchXn1;
-    pitchXn1 = pitchXn2;
-
-    HW_LED1_TOGGLE;
-  
-    l_iteration_pitch ++;
+  if (success)
+  {
+    success = captureCalibrationBases(
+        candidate.pitchPeriod, candidate.volumePeriod)
+        && CalibrationStore::payloadIsValid(candidate)
+        && CalibrationStore::save(candidate);
   }
-  delay(100);
-#ifdef _FAST_CALL
-if (ever_calibrated == 0)
-{
-#endif 
-  EEPROM.put(0, pitchXn0);
-#ifdef _FAST_CALL
+
+  if (success)
+  {
+    pitchDAC = candidate.pitchDac;
+    volumeDAC = candidate.volumeDac;
+    pitchCalibrationBase = candidate.pitchPeriod;
+    volCalibrationBase = candidate.volumePeriod;
+  }
+  else
+  {
+    // A failed measurement, solver, capture, or EEPROM verification never
+    // leaks a partial calibration into either runtime state or persistent data.
+    pitchDAC = previous.pitchDac;
+    volumeDAC = previous.volumeDac;
+    pitchCalibrationBase = previous.pitchPeriod;
+    volCalibrationBase = previous.volumePeriod;
+  }
+
+  SPImcpDAC2Asend(pitchDAC);
+  SPImcpDAC2Bsend(volumeDAC);
+  return success;
 }
-#endif 
+
+bool Application::calibrate_pitch(uint32_t qTicks, uint16_t &candidateDac)
+{
+  const float scaledTarget = (16000000.0f / qTicks) * 500000.0f;
+  if (scaledTarget <= PitchFreqOffset) return false;
+  const uint32_t target = static_cast<uint32_t>(scaledTarget) - PitchFreqOffset;
+
+  // Hold the volume oscillator away from its rail while tuning pitch.
+  SPImcpDAC2Bsend(1600);
+  SPImcpDAC2Asend(CALIBRATION_DAC_MIN);
+  delayWithPolledTimer(100);
+  const uint32_t lowMeasurement = GetPitchMeasurement();
+  SPImcpDAC2Asend(CALIBRATION_DAC_MAX);
+  delayWithPolledTimer(100);
+  const uint32_t highMeasurement = GetPitchMeasurement();
+
+  BoundedCalibrationSolver solver(target, PitchCalibrationTolerance);
+  uint16_t result = 0;
+  CalibrationSolveStatus status = solver.begin(
+      lowMeasurement, highMeasurement, result);
+  while (status == CAL_SOLVE_NEEDS_MEASUREMENT)
+  {
+    SPImcpDAC2Asend(solver.candidate());
+    delayWithPolledTimer(100);
+    status = solver.observe(GetPitchMeasurement(), result);
+    HW_LED1_TOGGLE;
+  }
+
+  if (status != CAL_SOLVE_SUCCESS) return false;
+  candidateDac = result;
+  SPImcpDAC2Asend(candidateDac);
+  return true;
 }
 
-void Application::calibrate_volume()
+bool Application::calibrate_volume(uint32_t qTicks, uint16_t &candidateDac)
 {
+  const float scaledTarget = (16000000.0f / qTicks) * 460800.0f;
+  if (scaledTarget <= VolumeFreqOffset) return false;
+  const uint32_t target = static_cast<uint32_t>(scaledTarget) - VolumeFreqOffset;
 
-  static int16_t volumeXn0 = 0;
-  static int16_t volumeXn1 = 0;
-  static int16_t volumeXn2 = 0;
-  static float q0 = 0;
-  static long volumefn0 = 0;
-  static long volumefn1 = 0;
-  static long volumefn = 0;
-
-  // limit the number of calibration iteration to 12 
-  // the algorythm used is normaly faster than dichotomy which normaly finds a 12Bit number in 12 iterations max
-  static uint16_t l_iteration_volume = 0; 
-  
   InitialiseVolumeMeasurement();
   interrupts();
-  SPImcpDACinit();
+  SPImcpDAC2Bsend(CALIBRATION_DAC_MIN);
+  delay_NOP(44316);
+  const uint32_t lowMeasurement = GetVolumeMeasurement();
+  SPImcpDAC2Bsend(CALIBRATION_DAC_MAX);
+  delay_NOP(44316);
+  const uint32_t highMeasurement = GetVolumeMeasurement();
 
-  volumeXn0 = 0;
-  volumeXn1 = 4095;
-
-  q0 = (16000000 / qMeasurement * 460800);
-  volumefn = q0 - VolumeFreqOffset;
-
-
-  SPImcpDAC2Bsend(volumeXn0);
-  delay_NOP(44316); //44316=100ms
-
-  volumefn0 = GetVolumeMeasurement();
-
-  SPImcpDAC2Bsend(volumeXn1);
-
-  delay_NOP(44316); //44316=100ms
-  volumefn1 = GetVolumeMeasurement();
-
-  l_iteration_volume = 0;
-  while ((abs(volumefn0 - volumefn1) > VolumeCalibrationTolerance) && (l_iteration_volume < 12))
+  BoundedCalibrationSolver solver(target, VolumeCalibrationTolerance);
+  uint16_t result = 0;
+  CalibrationSolveStatus status = solver.begin(
+      lowMeasurement, highMeasurement, result);
+  while (status == CAL_SOLVE_NEEDS_MEASUREMENT)
   {
-
-    SPImcpDAC2Bsend(volumeXn0);
-    delay_NOP(44316); //44316=100ms
-    volumefn0 = GetVolumeMeasurement() - volumefn;
-
-    SPImcpDAC2Bsend(volumeXn1);
-    delay_NOP(44316); //44316=100ms
-    volumefn1 = GetVolumeMeasurement() - volumefn;
-
-    volumeXn2 = volumeXn1 - ((volumeXn1 - volumeXn0) * volumefn1) / (volumefn1 - volumefn0); // calculate new DAC value
-
-    volumeXn0 = volumeXn1;
-    volumeXn1 = volumeXn2;
-
+    SPImcpDAC2Bsend(solver.candidate());
+    delay_NOP(44316);
+    status = solver.observe(GetVolumeMeasurement(), result);
     HW_LED1_TOGGLE;
-
-    l_iteration_volume ++;
   }
-#ifdef _FAST_CALL
-if (ever_calibrated == 0)
-{
-#endif 
-  EEPROM.put(2, volumeXn0);
-#ifdef _FAST_CALL
-}
-#endif 
 
-
+  if (status != CAL_SOLVE_SUCCESS) return false;
+  candidateDac = result;
+  SPImcpDAC2Bsend(candidateDac);
   HW_LED1_ON;
   HW_LED2_OFF;
-
-
+  return true;
 }
 
 // calculate log2 of an unsigned from 1 to 65535 into a 4.12 fixed point unsigned
@@ -909,10 +1130,23 @@ void Application::hzToAddVal(float hz)
 
 void Application::playNote(float hz, uint16_t milliseconds = 500, uint8_t volume = 255)
 {
+#if OT_MUTE_AUDIO
+  (void)hz;
+  (void)milliseconds;
+  (void)volume;
+#else
   setAudioVolume(volume);
   hzToAddVal(hz);
-  millitimer(milliseconds);
+  delayWithPolledTimer(milliseconds);
   setAudioVolume(0);
+#endif
+}
+
+void Application::delayWithPolledTimer(uint16_t milliseconds)
+{
+  if (!startPolledTimer2Deadline(milliseconds)) return;
+  while (!polledTimer2DeadlineExpired()) {}
+  stopPolledTimer2Deadline();
 }
 
 void Application::playStartupSound()
@@ -933,7 +1167,7 @@ void Application::playModeSettingSound()
   for (int i = 0; i <= _mode; i++)
   {
     playNote(MIDDLE_C * 2, 200, 25);
-    millitimer(100);
+    delayWithPolledTimer(100);
   }
 }
 
@@ -974,19 +1208,193 @@ void Application::midi_pressure_send(uint8_t channel, uint8_t pressure)
 #endif
 }
 
-// midi_application sends note and volume and uses pitch bend to simulate continuous picth. 
-// Calibrate pitch bend and other parameters accordingly to the receiver synth (see midi_calibrate). 
-// New notes won't be generated as long as pitch bend will do the job. 
-// The bigger is synth's pitch bend range the beter is the effect.  
+bool Application::midi_try_msg_send(
+    uint8_t &remaining,
+    uint8_t channel,
+    uint8_t command,
+    uint8_t data1,
+    uint8_t data2)
+{
+  if (remaining < 3) return false;
+  midi_msg_send(channel, command, data1, data2);
+  remaining -= 3;
+  return true;
+}
+
+bool Application::midi_try_pressure_send(
+    uint8_t &remaining,
+    uint8_t channel,
+    uint8_t pressure)
+{
+#if OT_MIDI_THREE_BYTE_ONLY
+  (void)remaining;
+  (void)channel;
+  (void)pressure;
+  return true;
+#else
+  if (remaining < 2) return false;
+  midi_pressure_send(channel, pressure);
+  remaining -= 2;
+  return true;
+#endif
+}
+
+bool Application::midi_try_rod_send(uint8_t &remaining)
+{
+  if (rod_midi_cc >= 128) return true;
+  const uint8_t required = rod_midi_cc_lo < 128 ? 6 : 3;
+  if (remaining < required) return false;
+  midi_msg_send(midi_channel, 0xB0, rod_midi_cc,
+      static_cast<uint8_t>(new_midi_rod_cc_val >> 7));
+  if (rod_midi_cc_lo < 128)
+  {
+    midi_msg_send(midi_channel, 0xB0, rod_midi_cc_lo,
+        static_cast<uint8_t>(new_midi_rod_cc_val & 0x7F));
+  }
+  remaining -= required;
+  return true;
+}
+
+bool Application::midi_try_note_start(uint8_t &remaining)
+{
+  if (remaining < 6) return false;
+  midi_msg_send(midi_channel, 0xE0, midi_bend_low, midi_bend_high);
+  midi_msg_send(midi_channel, 0x90, new_midi_note, midi_velocity);
+  remaining -= 6;
+  old_midi_bend = new_midi_bend;
+  old_midi_note = new_midi_note;
+  _midistate = MIDI_PLAYING;
+  return true;
+}
+
+bool Application::midi_try_legato(uint8_t &remaining)
+{
+  if (remaining < 9) return false;
+  const uint8_t previousNote = old_midi_note;
+  // Pre-position pitch, start the replacement, then release the old note. The
+  // bundle is indivisible so a scheduler boundary cannot create a wrong note.
+  midi_msg_send(midi_channel, 0xE0, midi_bend_low, midi_bend_high);
+  midi_msg_send(midi_channel, 0x90, new_midi_note, midi_velocity);
+  midi_msg_send(midi_channel, 0x90, previousNote, 0);
+  remaining -= 9;
+  old_midi_bend = new_midi_bend;
+  old_midi_note = new_midi_note;
+  return true;
+}
+
+void Application::midi_panic(uint8_t channel)
+{
+  midi_msg_send(channel, 0x90, old_midi_note, 0);
+  midi_msg_send(channel, 0xB0, 0x7B, 0x00);
+  midi_msg_send(channel, 0xB0, 0x78, 0x00);
+  reserve_midi_rod_pair = false;
+  restartMidiWindow();
+}
+
+void Application::midi_drain_continuous(
+    uint8_t &remaining,
+    uint8_t maximumSpend,
+    bool allowPitchBend)
+{
+  uint8_t spent = 0;
+  const uint8_t start = midi_controller_cursor;
+
+  for (uint8_t offset = 0; offset < 4 && spent < maximumSpend; ++offset)
+  {
+    const uint8_t slot = (start + offset) & 0x03;
+    const uint8_t allowance = min(remaining,
+        static_cast<uint8_t>(maximumSpend - spent));
+    uint8_t slotRemaining = allowance;
+    bool sent = false;
+
+    switch (slot)
+    {
+      case 0: // Loop antenna CC.
+        if (refresh_midi_loop_cc || new_midi_loop_cc_val != old_midi_loop_cc_val)
+        {
+          sent = loop_midi_cc >= 128
+              || midi_try_msg_send(slotRemaining, midi_channel, 0xB0,
+                  loop_midi_cc, new_midi_loop_cc_val);
+          if (sent)
+          {
+            old_midi_loop_cc_val = new_midi_loop_cc_val;
+            refresh_midi_loop_cc = false;
+          }
+        }
+        break;
+
+      case 1: // Channel Pressure.
+        if (refresh_midi_aftertouch
+            || new_midi_aftertouch_val != old_midi_aftertouch_val)
+        {
+          sent = flag_aftertouch_on == 0
+              || midi_try_pressure_send(slotRemaining, midi_channel,
+                  new_midi_aftertouch_val);
+          if (sent)
+          {
+            old_midi_aftertouch_val = new_midi_aftertouch_val;
+            refresh_midi_aftertouch = false;
+          }
+        }
+        break;
+
+      case 2: // Rod antenna CC, with a paired 14-bit message when selected.
+      {
+        const bool changed = rod_midi_cc_lo < 128
+            ? new_midi_rod_cc_val != old_midi_rod_cc_val
+            : (new_midi_rod_cc_val >> 7) != (old_midi_rod_cc_val >> 7);
+        if (refresh_midi_rod_cc || changed)
+        {
+          sent = midi_try_rod_send(slotRemaining);
+          if (sent)
+          {
+            old_midi_rod_cc_val = new_midi_rod_cc_val;
+            refresh_midi_rod_cc = false;
+          }
+        }
+        break;
+      }
+
+      case 3: // Continuous pitch bend is meaningful only for an active note.
+        if (allowPitchBend && _midistate == MIDI_PLAYING
+            && new_midi_bend != old_midi_bend)
+        {
+          sent = midi_try_msg_send(slotRemaining, midi_channel, 0xE0,
+              midi_bend_low, midi_bend_high);
+          if (sent) old_midi_bend = new_midi_bend;
+        }
+        break;
+    }
+
+    if (sent)
+    {
+      const uint8_t used = allowance - slotRemaining;
+      remaining -= used;
+      spent += used;
+      midi_controller_cursor = (slot + 1) & 0x03;
+    }
+  }
+
+  // Even when no slot fit, advance the first candidate so a large paired CC
+  // cannot be starved indefinitely by smaller continuously changing messages.
+  if (midi_controller_cursor == start)
+  {
+    midi_controller_cursor = (start + 1) & 0x03;
+  }
+}
+
+// MIDI is drained through four typed latest-value slots. Intermediate
+// controller samples may be coalesced, but every transmitted MIDI message and
+// lifecycle bundle is complete and bounded by OT_MIDI_WINDOW_BYTES.
 void Application::midi_application(uint16_t elapsedTicks)
 {
-  int16_t delta_loop_cc_val = 0; 
-  
-  
+  uint8_t remaining = OT_MIDI_WINDOW_BYTES;
+
   // Calculate loop antena cc value for midi 
   new_midi_loop_cc_val = loop_hand_pos >> 1; 
   new_midi_loop_cc_val = min (new_midi_loop_cc_val, 127);
-  delta_loop_cc_val = (int16_t)new_midi_loop_cc_val - (int16_t)old_midi_loop_cc_val;
+  const int16_t delta_loop_cc_val = (int16_t)new_midi_loop_cc_val
+      - (int16_t)old_midi_loop_cc_val;
 
   // Calculate aftertouch value for midi based on upper range of loop hand position
   if (loop_hand_pos > 128)
@@ -1020,64 +1428,10 @@ void Application::midi_application(uint16_t elapsedTicks)
   // Calculate rod antena cc value for midi 
   new_midi_rod_cc_val = (uint16_t) min((long_log_note * rod_cc_scale) >> 12, 16383); // 14 bit value 
 
-  // A single CC carries only the upper seven bits. Paired CCs carry all fourteen.
-  const bool rod_cc_changed = rod_midi_cc_lo < 128
-      ? new_midi_rod_cc_val != old_midi_rod_cc_val
-      : (new_midi_rod_cc_val >> 7) != (old_midi_rod_cc_val >> 7);
-
   // State machine for MIDI
   switch (_midistate)
   {
-  case MIDI_SILENT:  
-    // Always refresh midi loop antena cc. 
-    if (refresh_midi_loop_cc || new_midi_loop_cc_val != old_midi_loop_cc_val)
-    {
-      if (loop_midi_cc < 128)
-      {
-        midi_msg_send(midi_channel, 0xB0, loop_midi_cc, new_midi_loop_cc_val);
-      }
-      old_midi_loop_cc_val = new_midi_loop_cc_val;
-      refresh_midi_loop_cc = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
-    // Always refresh aftertouch. 
-    if (refresh_midi_aftertouch || new_midi_aftertouch_val != old_midi_aftertouch_val)
-    {
-      if (flag_aftertouch_on == 1)
-      {
-        midi_pressure_send(midi_channel, new_midi_aftertouch_val);
-      }
-      old_midi_aftertouch_val = new_midi_aftertouch_val;
-      refresh_midi_aftertouch = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
-    // Always refresh midi rod antena cc if applicable. 
-    if (refresh_midi_rod_cc || rod_cc_changed)
-    {
-      if (rod_midi_cc < 128) 
-      {
-        midi_msg_send(midi_channel, 0xB0, rod_midi_cc, (uint8_t)(new_midi_rod_cc_val >> 7));
-        if (rod_midi_cc_lo < 128)
-        {
-          midi_msg_send(midi_channel, 0xB0, rod_midi_cc_lo, (uint8_t)(new_midi_rod_cc_val & 0x007F)); 
-        }
-      }
-      old_midi_rod_cc_val = new_midi_rod_cc_val;
-      refresh_midi_rod_cc = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
+  case MIDI_SILENT:
     // If player's hand moves away from volume antenna
     if (new_midi_loop_cc_val > midi_volume_trigger)
     {
@@ -1086,10 +1440,6 @@ void Application::midi_application(uint16_t elapsedTicks)
 
       // Calculate note and associated pitch bend 
       calculate_note_bend ();
-      
-      // Send pitch bend to reach precise played note (send 8192 (no pitch bend) in case of midi_bend_range == 1)
-      midi_msg_send(midi_channel, 0xE0, midi_bend_low, midi_bend_high);
-      old_midi_bend = new_midi_bend;
 
       // Use the same nonzero interval that triggered this update. On AVR the
       // velocity numerator can exceed the range of a 16-bit int.
@@ -1097,69 +1447,16 @@ void Application::midi_application(uint16_t elapsedTicks)
       const int32_t calculatedVelocity = ((127 - midi_volume_trigger) >> 1) + velocityChange / elapsedTicks;
       midi_velocity = (uint8_t)min(max(abs(calculatedVelocity), 1L), 127L);
 
-      
-      // Play the note
-      midi_msg_send(midi_channel, 0x90, new_midi_note, midi_velocity);
-      old_midi_note = new_midi_note;
-
-      _midistate = MIDI_PLAYING;
+      // Preserve the established channel-change contract: publish up to six
+      // bytes of current controller state, then atomically pre-position pitch
+      // and start the note with the six reserved bytes.
+      midi_drain_continuous(remaining, remaining - 6);
+      midi_try_note_start(remaining);
     }
-    else
-    {
-      // Do nothing
-    }
+    else midi_drain_continuous(remaining, remaining);
     break; 
   
-  case MIDI_PLAYING:  
-    // Always refresh midi loop antena cc. 
-    if (refresh_midi_loop_cc || new_midi_loop_cc_val != old_midi_loop_cc_val)
-    {
-      if (loop_midi_cc < 128)
-      {
-        midi_msg_send(midi_channel, 0xB0, loop_midi_cc, new_midi_loop_cc_val);
-      }
-      old_midi_loop_cc_val = new_midi_loop_cc_val;
-      refresh_midi_loop_cc = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
-    // Always refresh aftertouch. 
-    if (refresh_midi_aftertouch || new_midi_aftertouch_val != old_midi_aftertouch_val)
-    {
-      if (flag_aftertouch_on == 1)
-      {
-        midi_pressure_send(midi_channel, new_midi_aftertouch_val);
-      }
-      old_midi_aftertouch_val = new_midi_aftertouch_val;
-      refresh_midi_aftertouch = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
-    // Always refresh midi rod antena cc if applicable. 
-    if (refresh_midi_rod_cc || rod_cc_changed)
-    {
-      if (rod_midi_cc < 128) 
-      {
-        midi_msg_send(midi_channel, 0xB0, rod_midi_cc, (uint8_t)(new_midi_rod_cc_val >> 7));
-        if (rod_midi_cc_lo < 128)
-        {
-          midi_msg_send(midi_channel, 0xB0, rod_midi_cc_lo, (uint8_t)(new_midi_rod_cc_val & 0x007F)); 
-        }
-      }
-      old_midi_rod_cc_val = new_midi_rod_cc_val;
-      refresh_midi_rod_cc = false;
-    }
-    else
-    {
-      // do nothing
-    }
-
+  case MIDI_PLAYING:
     // If player's hand is far from volume antenna
     if (new_midi_loop_cc_val > midi_volume_trigger)
     {
@@ -1176,50 +1473,50 @@ void Application::midi_application(uint16_t elapsedTicks)
 
       // Calculate note and associated pitch bend 
       calculate_note_bend (); 
-      
-      // Refresh midi pitch bend value
-      if (new_midi_bend != old_midi_bend)
+
+      bool noteTransitionDeferred = false;
+      if (new_midi_note != old_midi_note)
       {
-        midi_msg_send(midi_channel, 0xE0, midi_bend_low, midi_bend_high);   
-        old_midi_bend = new_midi_bend;
+        const bool rodPairPending = rod_midi_cc_lo < 128
+            && (refresh_midi_rod_cc
+                || new_midi_rod_cc_val != old_midi_rod_cc_val);
+        if (reserve_midi_rod_pair && rodPairPending)
+        {
+          // A perpetual stream of nine-byte legato bundles otherwise leaves
+          // only three bytes and could starve the indivisible six-byte rod
+          // pair. Give that pair one bounded reservation, coalescing the note
+          // transition to the next visit.
+          if (midi_try_rod_send(remaining))
+          {
+            old_midi_rod_cc_val = new_midi_rod_cc_val;
+            refresh_midi_rod_cc = false;
+            reserve_midi_rod_pair = false;
+            noteTransitionDeferred = true;
+          }
+        }
+        else
+        {
+          reserve_midi_rod_pair = false;
+          if (midi_try_legato(remaining) && rod_midi_cc_lo < 128)
+          {
+            reserve_midi_rod_pair = true;
+          }
+        }
       }
-      else
-      {
-        // do nothing
-      } 
-      
-      // Refresh midi note
-      if (new_midi_note != old_midi_note) 
-      {
-        // Play new note before muting old one to play legato on monophonic synth 
-        // (pitch pend management tends to break expected effect here)
-        midi_msg_send(midi_channel, 0x90, new_midi_note, midi_velocity);
-        midi_msg_send(midi_channel, 0x90, old_midi_note, 0);
-        old_midi_note = new_midi_note;
-      }
-      else 
-      {
-        // do nothing
-      } 
+      midi_drain_continuous(remaining, remaining, !noteTransitionDeferred);
     }
     else // Means that player's hand moves to the volume antenna
     {
-      // Send note off
-      midi_msg_send(midi_channel, 0x90, old_midi_note, 0);
-
-      _midistate = MIDI_SILENT;
+      // Lifecycle traffic has priority over coalescible controller state.
+      if (midi_try_msg_send(remaining, midi_channel, 0x90, old_midi_note, 0))
+      {
+        _midistate = MIDI_SILENT;
+        reserve_midi_rod_pair = false;
+      }
+      midi_drain_continuous(remaining, remaining);
     }
     break;
     
-  case MIDI_STOP:
-    // Send current note off, all note off and all sound off
-    midi_msg_send(midi_channel, 0x90, old_midi_note, 0);
-    midi_msg_send(midi_channel, 0xB0, 0x7B, 0x00);
-    midi_msg_send(midi_channel, 0xB0, 0x78, 0x00);
-
-    _midistate = MIDI_MUTE;
-    break;
-
   case MIDI_MUTE:
     //do nothing
     break;
@@ -1307,7 +1604,7 @@ void Application::init_parameters ()
   eraseLegacySettings();
 }
 
-void Application::save_parameters ()
+bool Application::save_parameters ()
 {
   SettingsRecord first;
   SettingsRecord second;
@@ -1394,6 +1691,7 @@ void Application::save_parameters ()
       EEPROM.update(targetAddress + offset, 0xFF);
     }
   }
+  return verified;
 }
 
 
@@ -1469,10 +1767,8 @@ void Application::set_parameters ()
       midi_channel = (uint8_t)(data_steps & 0x000F);
       if (old_midi_channel != midi_channel)
       {
-        // Send current note off, all note off and all sound off to overkill any stuck notes
-        midi_msg_send(old_midi_channel, 0x90, old_midi_note, 0);
-        midi_msg_send(old_midi_channel, 0xB0, 0x7B, 0x00);
-        midi_msg_send(old_midi_channel, 0xB0, 0x78, 0x00);
+        // Stop the old channel atomically before any new-channel snapshot.
+        midi_panic(old_midi_channel);
         if (_midistate == MIDI_PLAYING)
         {
           _midistate = MIDI_SILENT;
@@ -1671,6 +1967,7 @@ void Application::set_parameters ()
       // Release pressure explicitly for native variable-length receivers.
       // Bridge-safe builds compile this two-byte message to a no-op.
       midi_pressure_send(midi_channel, 0);
+      restartMidiWindow();
       old_midi_aftertouch_val = 0;
       refresh_midi_aftertouch = false;
     }
@@ -1702,7 +1999,22 @@ void Application::set_parameters ()
     if (timerExpired(65000))
     //restore LED status
     {
-      if (_mode == NORMAL)
+      if (calibrationUiState == CAL_UI_RECALIBRATION_REQUIRED)
+      {
+        HW_LED1_ON;
+        HW_LED2_ON;
+      }
+      else if (calibrationUiState == CAL_UI_CALIBRATION_FAILED)
+      {
+        HW_LED1_OFF;
+        HW_LED2_OFF;
+      }
+      else if (calibrationUiState == CAL_UI_SETTINGS_SAVE_FAILED)
+      {
+        HW_LED1_OFF;
+        HW_LED2_ON;
+      }
+      else if (_mode == NORMAL)
       {
         HW_LED1_ON;
         HW_LED2_OFF;
