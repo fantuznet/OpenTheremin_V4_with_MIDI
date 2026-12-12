@@ -13,6 +13,27 @@
 #error "OT_MIDI_BAUD must be 31250, 57600, or 115200."
 #endif
 
+// The foreground scheduler sends only complete MIDI messages. At the DIN rate,
+// twelve bytes occupy 3.84 ms inside the 4.512 ms (141 sample-tick) window,
+// leaving 672 us for foreground work while the 31.25 kHz sample ISR continues
+// to preempt normally. Nine bytes is the minimum that can carry an atomic
+// panic or legato transition.
+#ifndef OT_MIDI_SCHEDULER_TICKS
+#define OT_MIDI_SCHEDULER_TICKS 141UL
+#endif
+#ifndef OT_MIDI_WINDOW_BYTES
+#define OT_MIDI_WINDOW_BYTES 12UL
+#endif
+#if OT_MIDI_WINDOW_BYTES < 9UL
+#error "OT_MIDI_WINDOW_BYTES must fit the nine-byte lifecycle transaction."
+#endif
+#if OT_MIDI_WINDOW_BYTES > 255UL || OT_MIDI_SCHEDULER_TICKS > 65535UL
+#error "MIDI scheduler constants exceed their AVR counter types."
+#endif
+#if (OT_MIDI_WINDOW_BYTES * 10UL * 1000000UL) > (OT_MIDI_SCHEDULER_TICKS * 32UL * OT_MIDI_BAUD)
+#error "OT_MIDI_WINDOW_BYTES exceeds the configured scheduler wire-time window."
+#endif
+
 // Legacy fixed-three-byte serial bridges cannot frame the two-byte MIDI
 // channel-pressure message. The Rust OpenTheremin Bridge and standard DIN MIDI
 // handle variable message lengths correctly. Keep 1 for the conservative first

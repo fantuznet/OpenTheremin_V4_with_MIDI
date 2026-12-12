@@ -101,10 +101,12 @@ void ihInitialisePitchMeasurement() //Measurement of variable frequency oscillat
   TCCR1A = 0;            //Normal port operation Timer 1
   TIMSK1 = (1 << TOIE1); //Timer/Counter1, Overflow Interrupt Enable
 
-  // Pitch calibration uses Arduino delay(), so restore its Timer0 timebase.
+  // Pitch calibration uses a polled Timer2 deadline. Keep Arduino's Timer0
+  // overflow ISR disabled so it cannot preempt calibration or audio prompts.
   TCCR0A = 3;
   TCCR0B = 3;
-  TIMSK0 = (1 << TOIE0);
+  TIMSK0 = 0;
+  TIFR0 = (1 << TOV0);
 }
 
 void ihInitialiseVolumeMeasurement() //Measurement of variable frequency oscillator on Timer 0
@@ -114,8 +116,10 @@ void ihInitialiseVolumeMeasurement() //Measurement of variable frequency oscilla
   TIMSK1 = 0; //Timer/Counter1, Overflow Interrupt Disable
 
   TCCR0A = 0;             // Normal port operation, OC0A disconnected. Timer 0
-  TIMSK0 = (1 << OCIE0A); //TOIE0: Timer/Counter0 Overflow Interrupt Enable
-  OCR0A = 0xff;           // set Output Compare Register0.
+  TIMSK0 = (1 << OCIE0A); // Timer0 Output Compare A interrupt enable.
+  // The ATmega328P sets OCF0A on the timer edge after the compare match.
+  // Matching at 255 therefore extends the count on the 255-to-0 wrap.
+  OCR0A = 0xff;
 
   TCCR1A = 0;                         //Normal port operation Timer 1
   TCCR1B = (1 << CS10) | (1 << CS12); // clk I/O /1024 (From prescaler)
@@ -226,13 +230,13 @@ ISR(TIMER1_CAPT_vect)
   debounce_p = 0;
 };
 
-/* PITCH read absolute frequency - interrupt service routine for calibration measurement */
+/* VOLUME read absolute frequency - extend the external Timer0 edge count */
 ISR(TIMER0_COMPA_vect)
 {
   timer_overflow_counter++;
 }
 
-/* VOLUME read absolute frequency - interrupt service routine for calibration measurement */
+/* PITCH/Q absolute frequency - extend the Timer1 measurement count */
 ISR(TIMER1_OVF_vect)
 {
   timer_overflow_counter++;

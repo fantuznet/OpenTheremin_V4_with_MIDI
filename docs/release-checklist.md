@@ -1,6 +1,6 @@
 # Controller release checklist
 
-Use this checklist for the `fantuznet/OpenTheremin_V4_with_MIDI` product line. The active candidate is [product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1). GaudiLabs and `fantuz/OpenThereminV4` remain references for hardware and selected fixes; they are not alternate product release branches.
+Use this checklist for the `fantuznet/OpenTheremin_V4_with_MIDI` product line. [Product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1) merged on 11 December 2026; the combined issues #2–#5 follow-up remains draft until this checklist's physical gates are satisfied. GaudiLabs and `fantuz/OpenThereminV4` remain references for hardware and selected fixes; they are not alternate product release branches.
 
 ## 1. Source and lineage
 
@@ -15,12 +15,14 @@ Do not label an emulator-only image as a final hardware release. If useful for t
 
 ## 2. Declared defaults
 
-- [ ] Default build definitions are `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1`.
+- [ ] Default build definitions are `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1`, `OT_MIDI_SCHEDULER_TICKS=141` and `OT_MIDI_WINDOW_BYTES=12`.
 - [ ] Fresh settings produce channel 2, loop CC7, rod CC18, trigger 127, lifecycle flags off, bend range 48, center register and first wavetable.
-- [ ] Documentation explains that a valid v2 EEPROM record overrides those runtime defaults.
-- [ ] The eight-position MrDham menu and center/center no-save calibration gesture remain documented.
-- [ ] The exact save gesture remains Volume ADC `< 8` and Pitch ADC `> 1015` unless a separately reviewed hardware-tested change says otherwise.
-- [ ] The v2 settings guarantee is not presented as validation of the unversioned calibration block at EEPROM 0–11.
+- [ ] Documentation explains that a valid controller-settings v2 record overrides those runtime defaults.
+- [ ] The eight-position MrDham menu remains documented; the two lower menu knobs do not participate in calibration-save detection.
+- [ ] Calibration-only behavior covers center/center and every other upper-pot position except the deliberate opposing endpoint bands.
+- [ ] The settings-save gesture uses nine samples per upper pot and requires medians of Volume 0–7 and Pitch 1016–1023.
+- [ ] Calibration integrity is described separately from controller settings: versioned `OTC1` slots are at EEPROM 96 and 128, while bytes 0–11 remain an unchanged, semantically checked legacy migration source.
+- [ ] The default MIDI scheduler admits at most 12 complete bytes per 141-tick visit, prioritizes lifecycle safety traffic, coalesces continuous controllers and may replace only a not-yet-emitted legato target deferred for paired-rod fairness; Note Off and panic are never coalesced.
 
 ## 3. Reproducible build record
 
@@ -63,8 +65,12 @@ Record these in a text manifest distributed with the release:
 - [ ] The regression matrix in [verification.md](verification.md) is complete for every published image.
 - [ ] Sample-edge phase sweeps show no overlapping sample ISR and record the maximum cycles used.
 - [ ] Mute, old-channel panic, CC reassignment refresh and lifecycle transitions are covered.
-- [ ] Fresh, valid, corrupt, semantically invalid, torn, dual-slot and sequence-wrap EEPROM states are covered.
-- [ ] Center/no-save and opposing-rail save paths are covered in simulation and on hardware where ADC endpoints matter.
+- [ ] Controller-settings records cover fresh, valid, corrupt, semantically invalid, torn, dual-slot and sequence-wrap EEPROM boot states.
+- [ ] Controller-settings save/readback failure and the red-only failure latch are either demonstrated with physical fault evidence or explicitly listed as residual/source-reviewed rather than automated fault-injection coverage.
+- [ ] Calibration records cover valid/corrupt slots, semantic bounds, torn writes, equal/newer/wrapped sequences, unchanged legacy migration and failed-migration retry.
+- [ ] The bounded calibration solver covers success plus invalid, flat, unbracketed, non-monotonic and exhausted responses without committing a partial calibration.
+- [ ] Calibration-only and opposing-rail settings-save paths cover the nine-sample median in simulation and on hardware where ADC endpoints matter.
+- [ ] MIDI stress tests prove the 12-byte ceiling, complete-message framing, panic/Note-Off priority, note/bend order, atomic 14-bit rod pairs, latest-value coalescing, round-robin progress and a forced rod-reservation visit with no deferred-target bend leaking against the old note.
 - [ ] The [physical smoke-test worksheet](hardware-smoke-test.md) is attached or linked from the release evidence.
 
 ## 5. Documentation and follow-ups
@@ -75,7 +81,9 @@ Record these in a text manifest distributed with the release:
 - [ ] USB serial 31,250, physical DIN 31,250 and USB-only 115,200 are not described as interchangeable.
 - [ ] Release notes name the exact compatible OpenTheremin Bridge tag and commit; they do not depend on `latest`.
 - [ ] Known hardware limitations and unverified claims are listed in the release notes.
-- [ ] Endpoint tolerance, calibration-block integrity and output-budget improvements remain tracked as follow-up work unless they were implemented and physically verified in this release.
+- [ ] Release notes distinguish the implemented nine-sample endpoint qualification from endpoint snapping, which is not implemented.
+- [ ] The dual-slot calibration store, legacy migration and bounded 12-byte MIDI scheduler are described as release features only after their automated cases pass.
+- [ ] Hardware claims identify whether the median endpoint gesture, calibration power-cycle, MCU-TX scheduler trace, legacy migration and physical DIN rows passed or remain explicitly unverified.
 
 ## 6. Artifact policy
 
@@ -99,7 +107,7 @@ Publish selected binaries as GitHub Release assets instead:
 - a plain-text build/test manifest;
 - optionally the `.elf` for symbolized debugging, clearly matched to the same commit and flags.
 
-Do not publish an `.eep` as a normal controller artifact: flashing it can overwrite per-instrument calibration or saved user settings. Do not publish a with-bootloader image unless there is a documented programmer workflow that requires it; name it unmistakably and keep it separate from the normal sketch-only HEX.
+Do not publish an `.eep` as a normal controller artifact: flashing it can overwrite legacy calibration, either versioned calibration slot or saved controller settings. Do not publish a with-bootloader image unless there is a documented programmer workflow that requires it; name it unmistakably and keep it separate from the normal sketch-only HEX.
 
 Suggested unambiguous filenames are:
 
@@ -117,8 +125,10 @@ SHA256SUMS
 - [ ] Product PR review is complete and required checks pass.
 - [ ] No unresolved correctness issue can leave a note active on the wrong channel, corrupt MIDI framing, invalidate calibration recovery or exceed the 32-microsecond sample window.
 - [ ] At least one representative OpenTheremin V4 passes the default 31,250 USB serial test through the paired bridge.
+- [ ] A wire-level MCU-TX trace passes the 12-byte scheduled-visit gate; host MIDI timestamps alone are not accepted as proof of the UART budget.
 - [ ] Physical DIN passes its independent rows before release notes claim DIN support; otherwise the pre-release explicitly marks it unverified.
-- [ ] A save/power-cycle test passes on hardware without changing the intended user's configuration unexpectedly.
+- [ ] The nine-sample endpoint gesture, transactional controller-settings save, transactional calibration save and power-cycle reload pass on hardware without changing the intended user's configuration unexpectedly.
+- [ ] A final upgrade/migration claim has a backed-up physical legacy-to-`OTC1` result; otherwise migration is labelled emulator-verified only.
 - [ ] Release assets are rebuilt from the tagged clean commit and their checksums match the manifest.
 - [ ] The tag and release notes are reviewed before publication.
 

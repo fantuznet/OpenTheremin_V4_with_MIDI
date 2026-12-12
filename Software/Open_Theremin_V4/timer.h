@@ -44,6 +44,15 @@ inline uint16_t takeMidiTicksIfDue(uint16_t interval) {
   return elapsed >= interval ? elapsed : 0;
 }
 
+// Urgent out-of-band traffic (panic or pressure release) owns the current MIDI
+// window. Restarting the counter prevents the normal loop from immediately
+// appending another full scheduled burst.
+inline void restartMidiWindow() {
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    midi_timer = 0;
+  }
+}
+
 inline bool timerExpired(uint16_t ticks) {
   uint16_t elapsed;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {

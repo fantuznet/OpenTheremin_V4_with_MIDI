@@ -6,11 +6,16 @@
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --corrupt
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --legacy
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --wrap
+//   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --cal-valid
+//   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --cal-legacy
+//   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --cal-invalid-legacy
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --sweep
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --saved --channel-change
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --loop-reassign
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --rod-reassign
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --variable-length --aftertouch-toggle
+//   node tests/check-midi.cjs path/to/default/Open_Theremin_V4.ino.hex 31250 --stress-default
+//   node tests/check-midi.cjs path/to/native-din/Open_Theremin_V4.ino.hex 31250 --saved --variable-length --stress-expressive
 // A single run accepts nominal baud 31250, 57600, or 115200. Bridge-safe
 // three-byte framing and muted audio are the defaults. The sweep compares 16
 // oscillator and button phases with fresh and saved synth settings.
@@ -27,7 +32,19 @@ const settingsPayloadSize = 15;
 const settingsRecordSize = 25;
 const settingsSlotA = 32;
 const settingsSlotB = 64;
+const calibrationMagic = 0x3143544f;
+const calibrationVersion = 1;
+const calibrationPayloadSize = 12;
+const calibrationRecordSize = 22;
+const calibrationSlotA = 96;
+const calibrationSlotB = 128;
+const calibrationDacMax = 4095;
+const calibrationPeriodMin = 18824;
+const calibrationPeriodMax = 29090;
 const adcReferenceVoltage = 5;
+const midiSchedulerTicks = 141;
+const schedulerWindowCycles = midiSchedulerTicks * samplePeriod;
+const stressDurationMs = 1120;
 
 const scenarios = Object.freeze({
   baseline: Object.freeze({durationMs: 126, mute: true, events: []}),
@@ -71,6 +88,12 @@ const scenarios = Object.freeze({
       Object.freeze({ms: 245, channel: 7, raw: 0}), // Disable and explicitly release pressure.
     ]),
   }),
+  schedulerStress: Object.freeze({
+    durationMs: stressDurationMs,
+    mute: false,
+    stress: true,
+    events: Object.freeze([]),
+  }),
 });
 
 function adcVoltage(raw) {
@@ -111,6 +134,61 @@ function updateSettingsRecordCrc(record) {
   return record;
 }
 
+function makeCalibrationRecord(calibration, sequence) {
+  const record = Buffer.alloc(calibrationRecordSize);
+  record.writeUInt32LE(calibrationMagic, 0);
+  record[4] = calibrationVersion;
+  record[5] = calibrationPayloadSize;
+  record.writeUInt16LE(sequence, 6);
+  record.writeUInt16LE(calibration.pitchDac, 8);
+  record.writeUInt16LE(calibration.volumeDac, 10);
+  record.writeUInt32LE(calibration.pitchPeriod, 12);
+  record.writeUInt32LE(calibration.volumePeriod, 16);
+  record.writeUInt16LE(settingsCrc16(record.subarray(4, 20)), 20);
+  return record;
+}
+
+function updateCalibrationRecordCrc(record) {
+  record.writeUInt16LE(settingsCrc16(record.subarray(4, 20)), 20);
+  return record;
+}
+
+function writeLegacyCalibration(memory, calibration) {
+  const legacy = Buffer.alloc(calibrationPayloadSize);
+  legacy.writeInt16LE(calibration.pitchDac, 0);
+  legacy.writeInt16LE(calibration.volumeDac, 2);
+  legacy.writeInt32LE(calibration.pitchPeriod, 4);
+  legacy.writeInt32LE(calibration.volumePeriod, 8);
+  memory.set(legacy, 0);
+}
+
+function calibrationRecordIsValid(memory, address) {
+  const record = Buffer.from(memory.slice(address, address + calibrationRecordSize));
+  if (record.readUInt32LE(0) !== calibrationMagic
+      || record[4] !== calibrationVersion
+      || record[5] !== calibrationPayloadSize
+      || record.readUInt16LE(20) !== settingsCrc16(record.subarray(4, 20))) {
+    return false;
+  }
+  const pitchDac = record.readUInt16LE(8);
+  const volumeDac = record.readUInt16LE(10);
+  const pitchPeriod = record.readUInt32LE(12);
+  const volumePeriod = record.readUInt32LE(16);
+  return pitchDac <= calibrationDacMax && volumeDac <= calibrationDacMax
+    && pitchPeriod >= calibrationPeriodMin && pitchPeriod <= calibrationPeriodMax
+    && volumePeriod >= calibrationPeriodMin && volumePeriod <= calibrationPeriodMax;
+}
+
+function calibrationPayloadFromRecord(memory, address) {
+  const record = Buffer.from(memory.slice(address, address + calibrationRecordSize));
+  return {
+    pitchDac: record.readUInt16LE(8),
+    volumeDac: record.readUInt16LE(10),
+    pitchPeriod: record.readUInt32LE(12),
+    volumePeriod: record.readUInt32LE(16),
+  };
+}
+
 const savedSettings = Object.freeze({
   registerValue: 2, wavetable: 0, channel: 2, bendRange: 2, trigger: 10,
   aftertouch: 1, legato: 1, pitchBend: 1,
@@ -121,6 +199,24 @@ const newerSettings = Object.freeze({
   registerValue: 1, wavetable: 3, channel: 3, bendRange: 12, trigger: 8,
   aftertouch: 1, legato: 1, pitchBend: 1,
   loopCc: 74, rodCc: 17, rodCcLow: 49, rodScale: 96,
+});
+
+const defaultCalibration = Object.freeze({
+  pitchDac: 2048, volumeDac: 2048, pitchPeriod: 22857, volumePeriod: 22857,
+});
+
+const savedCalibration = Object.freeze({
+  // Inclusive semantic boundaries must remain usable records.
+  pitchDac: 0, volumeDac: calibrationDacMax,
+  pitchPeriod: calibrationPeriodMin, volumePeriod: calibrationPeriodMax,
+});
+
+const newerCalibration = Object.freeze({
+  pitchDac: 3210, volumeDac: 987, pitchPeriod: 26000, volumePeriod: 20000,
+});
+
+const legacyCalibration = Object.freeze({
+  pitchDac: 1111, volumeDac: 2222, pitchPeriod: 22000, volumePeriod: 24000,
 });
 
 function loadUnoFlash(path) {
@@ -145,14 +241,22 @@ function loadUnoFlash(path) {
 function decodeMessages(bytes) {
   const messages = [];
   for (let i = 0; i < bytes.length;) {
-    const {cycle, value: status} = bytes[i++];
+    const first = bytes[i++];
+    const {cycle, value: status} = first;
     assert(status >= 0x80 && status < 0xf0, 'Expected a MIDI channel status');
     const type = status >> 4;
     const length = type === 12 || type === 13 ? 1 : 2;
-    const data = bytes.slice(i, i + length).map(byte => byte.value);
-    assert.equal(data.length, length, 'Incomplete MIDI message');
+    const dataBytes = bytes.slice(i, i + length);
+    const data = dataBytes.map(byte => byte.value);
+    assert.equal(dataBytes.length, length, 'Incomplete MIDI message');
     assert(data.every(value => value < 128), 'Invalid MIDI data byte');
-    messages.push({cycle, status, data});
+    messages.push({
+      cycle,
+      endCycle: dataBytes.at(-1).cycle,
+      byteCount: length + 1,
+      status,
+      data,
+    });
     i += length;
   }
   return messages;
@@ -210,7 +314,418 @@ function assertPairedControllerSnapshot(messages, oldCc, msbCc, lsbCc, changeCyc
     `${label}: paired current value must be published promptly after reassignment`);
 }
 
-function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scenarioName = 'baseline') {
+function makeStressPlan(phase) {
+  const cycles = milliseconds => milliseconds * cyclesPerMs;
+  const resting = Object.freeze({pitchHalfPeriod: 6800, volumeHalfPeriod: 9800});
+  const approach = Object.freeze({pitchHalfPeriod: 8200, volumeHalfPeriod: 3500});
+  const probes = [
+    {ms: 180, pitchHalfPeriod: 5600, volumeHalfPeriod: 8000, noteActive: true},
+    {ms: 240, pitchHalfPeriod: 7800, volumeHalfPeriod: 10800, noteActive: true},
+    {ms: 300, pitchHalfPeriod: 6200, volumeHalfPeriod: 7200, noteActive: true},
+    {ms: 360, pitchHalfPeriod: 8200, volumeHalfPeriod: 10200, noteActive: true},
+    {ms: 420, pitchHalfPeriod: 5400, volumeHalfPeriod: 3500, noteActive: false},
+    {ms: 480, ...resting, noteActive: true},
+  ].map(event => ({...event, cycle: cycles(event.ms)}));
+
+  const pitchPattern = [5200, 7600, 6000, 8200, 5600, 7000];
+  const volumePattern = [7000, 10800, 8200, 10000, 7600, 10400];
+  const rapidStartMs = 540;
+  const rapidEndMs = 720;
+  const rapidEvents = [];
+  for (let ms = rapidStartMs; ms < rapidEndMs; ++ms) {
+    const index = ms - rapidStartMs + phase;
+    rapidEvents.push({
+      ms,
+      cycle: cycles(ms),
+      pitchHalfPeriod: pitchPattern[index % pitchPattern.length],
+      volumeHalfPeriod: volumePattern[(index * 5) % volumePattern.length],
+      rapid: true,
+    });
+  }
+
+  const finalStateMs = 900;
+  const periodEvents = [{
+    ms: 40,
+    cycle: cycles(40),
+    ...resting,
+  }, ...probes, ...rapidEvents, {
+    ms: 880,
+    cycle: cycles(880),
+    ...approach,
+  }, {
+    ms: finalStateMs,
+    cycle: cycles(finalStateMs),
+    ...resting,
+    final: true,
+  }];
+  const buttonOffset = (phase * 83) % samplePeriod;
+  const buttonIntervals = [
+    {start: cycles(740) + buttonOffset, end: cycles(748) + buttonOffset},
+    {start: cycles(800) + buttonOffset, end: cycles(808) + buttonOffset},
+  ];
+  return {
+    approach,
+    resting,
+    probes,
+    periodEvents,
+    rapidStartCycle: cycles(rapidStartMs),
+    rapidEndCycle: cycles(rapidEndMs),
+    rapidEventCount: rapidEvents.length,
+    finalStateCycle: cycles(finalStateMs),
+    buttonIntervals,
+    phaseSignature: [
+      256 + (phase * 37) % 512,
+      3500 + (phase * 971) % 9000,
+      7100 + (phase * 1229) % 7500,
+      buttonOffset,
+    ].join(':'),
+  };
+}
+
+function panicSequenceAt(messages, index) {
+  const noteOff = messages[index];
+  const allNotesOff = messages[index + 1];
+  const allSoundOff = messages[index + 2];
+  if (!noteOff || !allNotesOff || !allSoundOff) return false;
+  const channel = noteOff.status & 0x0f;
+  return (noteOff.status & 0xf0) === 0x90 && noteOff.data[1] === 0
+    && allNotesOff.status === (0xb0 | channel)
+    && allNotesOff.data[0] === 123 && allNotesOff.data[1] === 0
+    && allSoundOff.status === (0xb0 | channel)
+    && allSoundOff.data[0] === 120 && allSoundOff.data[1] === 0;
+}
+
+function splitMidiBursts(messages, charCycles) {
+  const bursts = [];
+  let current = null;
+  const finish = () => {
+    if (current) bursts.push(current);
+    current = null;
+  };
+  const append = message => {
+    if (!current) {
+      current = {
+        kind: 'scheduled',
+        firstCycle: message.cycle,
+        endCycle: message.endCycle,
+        byteCount: 0,
+        messages: [],
+      };
+    }
+    current.messages.push(message);
+    current.byteCount += message.byteCount;
+    current.endCycle = message.endCycle;
+  };
+
+  for (let index = 0; index < messages.length;) {
+    if (panicSequenceAt(messages, index)) {
+      finish();
+      const panicMessages = messages.slice(index, index + 3);
+      bursts.push({
+        kind: 'panic',
+        firstCycle: panicMessages[0].cycle,
+        endCycle: panicMessages.at(-1).endCycle,
+        byteCount: panicMessages.reduce((sum, message) => sum + message.byteCount, 0),
+        messages: panicMessages,
+      });
+      index += 3;
+      continue;
+    }
+    const message = messages[index++];
+    if (current && message.cycle - current.endCycle > 2 * charCycles) finish();
+    append(message);
+  }
+  finish();
+  return bursts;
+}
+
+function buildControllerTimelines(messages, settings, threeByteOnly) {
+  const channel = settings ? settings.channel : 1;
+  const loopCc = settings ? settings.loopCc : 7;
+  const rodCc = settings ? settings.rodCc : 18;
+  const rodCcLow = settings ? settings.rodCcLow : 255;
+  const timelines = {
+    loop: messages.filter(message => message.status === (0xb0 | channel)
+      && message.data[0] === loopCc)
+      .map(message => ({cycle: message.cycle, endCycle: message.endCycle,
+        value: message.data[1]})),
+    rod: [],
+  };
+
+  for (let index = 0; index < messages.length; ++index) {
+    const message = messages[index];
+    if (message.status !== (0xb0 | channel) || message.data[0] !== rodCc) continue;
+    if (rodCcLow < 128) {
+      const low = messages[index + 1];
+      assert(low, 'Paired rod CC is missing its LSB message');
+      assert.equal(low.status, message.status, 'Paired rod CC channel changed between bytes');
+      assert.equal(low.data[0], rodCcLow, 'Paired rod CC LSB must immediately follow its MSB');
+      timelines.rod.push({
+        cycle: message.cycle,
+        endCycle: low.endCycle,
+        value: (message.data[1] << 7) | low.data[1],
+      });
+    } else {
+      timelines.rod.push({cycle: message.cycle, endCycle: message.endCycle,
+        value: message.data[1]});
+    }
+  }
+  if (rodCcLow < 128) {
+    for (let index = 0; index < messages.length; ++index) {
+      const message = messages[index];
+      if (message.status === (0xb0 | channel) && message.data[0] === rodCcLow) {
+        const previous = messages[index - 1];
+        assert(previous && previous.status === message.status && previous.data[0] === rodCc,
+          'Paired rod CC LSB was emitted without its immediately preceding MSB');
+      }
+    }
+  }
+  if (settings && settings.aftertouch === 1 && !threeByteOnly) {
+    timelines.pressure = messages.filter(message => message.status === (0xd0 | channel))
+      .map(message => ({cycle: message.cycle, endCycle: message.endCycle,
+        value: message.data[0]}));
+  }
+  if (settings && settings.pitchBend === 1) {
+    timelines.bend = messages.filter(message => message.status === (0xe0 | channel))
+      .map(message => ({cycle: message.cycle, endCycle: message.endCycle,
+        value: message.data[0] | (message.data[1] << 7)}));
+  }
+  return timelines;
+}
+
+function assertLifecycleOrdering(messages, expectedChannel, charCycles) {
+  let activeNote = null;
+  let noteStarts = 0;
+  let legatoTransitions = 0;
+  let panicCount = 0;
+  for (let index = 0; index < messages.length;) {
+    if (panicSequenceAt(messages, index)) {
+      const noteOff = messages[index];
+      assert.equal(noteOff.status & 0x0f, expectedChannel,
+        'Panic must use the active MIDI channel');
+      if (activeNote !== null) assert.equal(noteOff.data[0], activeNote,
+        'Panic must release the active note');
+      activeNote = null;
+      panicCount++;
+      index += 3;
+      continue;
+    }
+
+    const message = messages[index];
+    const positiveNote = (message.status & 0xf0) === 0x90 && message.data[1] > 0;
+    if (positiveNote) {
+      assert.fail('Positive Note On was not immediately preceded by its pitch bend');
+    }
+    if ((message.status & 0xf0) === 0xe0) {
+      const noteOn = messages[index + 1];
+      if (noteOn && (noteOn.status & 0xf0) === 0x90 && noteOn.data[1] > 0
+          && noteOn.status === (0x90 | expectedChannel)
+          && noteOn.cycle - message.endCycle <= 2 * charCycles) {
+        const possibleRelease = messages[index + 2];
+        const legato = possibleRelease
+          && possibleRelease.status === noteOn.status && possibleRelease.data[1] === 0
+          && possibleRelease.cycle - noteOn.endCycle <= 2 * charCycles;
+        if (legato) {
+          assert(activeNote !== null, 'Legato transition requires an active prior note');
+          assert.equal(possibleRelease.data[0], activeNote,
+            'Legato must release the previously active note');
+          activeNote = noteOn.data[0];
+          legatoTransitions++;
+          noteStarts++;
+          index += 3;
+          continue;
+        }
+        assert.equal(activeNote, null, 'Fresh Note On cannot overlap an active note');
+        activeNote = noteOn.data[0];
+        noteStarts++;
+        index += 2;
+        continue;
+      }
+    }
+    if ((message.status & 0xf0) === 0x90 && message.data[1] === 0) {
+      assert(activeNote !== null, 'Standalone Note Off has no active note');
+      assert.equal(message.data[0], activeNote, 'Standalone Note Off released the wrong note');
+      activeNote = null;
+    }
+    index++;
+  }
+  return {noteStarts, legatoTransitions, panicCount};
+}
+
+function lastTimelineValue(timeline, predicate) {
+  const matches = timeline.filter(predicate);
+  assert(matches.length, 'Controller timeline is missing a required observation');
+  return matches.at(-1);
+}
+
+function analyzeSchedulerStress(messages, plan, settings, threeByteOnly, nominalBaud) {
+  const charCycles = Math.round(cpuHz * 10 / nominalBaud);
+  const bursts = splitMidiBursts(messages, charCycles);
+  assert(bursts.length, 'Scheduler stress emitted no MIDI bursts');
+  for (const burst of bursts) {
+    if (burst.kind === 'panic') {
+      assert.equal(burst.byteCount, 9, 'Panic must remain one complete nine-byte transaction');
+    } else {
+      assert(burst.byteCount <= 12,
+        `Scheduled MIDI burst exceeded 12 bytes: ${burst.byteCount}`);
+    }
+  }
+
+  const expectedChannel = settings ? settings.channel : 1;
+  const lifecycle = assertLifecycleOrdering(messages, expectedChannel, charCycles);
+  assert(lifecycle.panicCount >= 1, 'Stress must exercise a complete panic transaction');
+  if (settings) {
+    assert(lifecycle.noteStarts >= 2, 'Expressive stress must restart notes after lifecycle changes');
+    assert(lifecycle.legatoTransitions >= 1, 'Expressive stress must exercise legato ordering');
+  }
+
+  let rodReservationDeferrals = 0;
+  if (settings && settings.rodCcLow < 128) {
+    const findLegato = burst => {
+      for (let index = 0; index < burst.messages.length; ++index) {
+        const message = burst.messages[index];
+        const noteOn = burst.messages[index + 1];
+        const noteOff = burst.messages[index + 2];
+        if ((message.status & 0xf0) === 0xe0
+            && noteOn && noteOn.status === (0x90 | expectedChannel) && noteOn.data[1] > 0
+            && noteOff && noteOff.status === noteOn.status && noteOff.data[1] === 0) {
+          return {bend: message, noteOn, noteOff};
+        }
+      }
+      return null;
+    };
+    const findRodPair = burst => {
+      for (let index = 0; index < burst.messages.length; ++index) {
+        const message = burst.messages[index];
+        const low = burst.messages[index + 1];
+        if (message.status === (0xb0 | expectedChannel)
+            && message.data[0] === settings.rodCc
+            && low && low.status === message.status && low.data[0] === settings.rodCcLow) {
+          return {high: message, low,
+            value: (message.data[1] << 7) | low.data[1]};
+        }
+      }
+      return null;
+    };
+    const scheduled = bursts.filter(burst => burst.kind === 'scheduled');
+    for (let index = 1; index + 1 < scheduled.length; ++index) {
+      const previous = scheduled[index - 1];
+      const reserved = scheduled[index];
+      const next = scheduled[index + 1];
+      const previousLegato = findLegato(previous);
+      const reservedRod = findRodPair(reserved);
+      const nextLegato = findLegato(next);
+      if (!previousLegato || !reservedRod || !nextLegato) continue;
+      // With the saved scale of 128, one semitone is exactly 128 rod counts.
+      // Matching the reserved absolute rod snapshot to the following new note
+      // distinguishes the actual deferred target from an unrelated CC visit.
+      const reservedTargetNote = Math.min(127, (reservedRod.value + 64) >> 7);
+      if (nextLegato.noteOn.data[0] !== reservedTargetNote) continue;
+      const previousGap = reserved.firstCycle - previous.firstCycle;
+      const nextGap = next.firstCycle - reserved.firstCycle;
+      assert(previousGap > schedulerWindowCycles / 2
+          && previousGap < schedulerWindowCycles * 3 / 2,
+      'Rod reservation must immediately follow the legato scheduler visit');
+      assert(nextGap > schedulerWindowCycles / 2
+          && nextGap < schedulerWindowCycles * 3 / 2,
+      'Deferred legato bundle must use the next scheduler visit');
+      assert(!reserved.messages.some(message => (message.status & 0xf0) === 0xe0),
+        'Deferred legato target leaked a standalone bend while the old note remained active');
+      assert(!reserved.messages.some(message => (message.status & 0xf0) === 0x90
+          && message.data[1] > 0),
+      'Rod-reservation visit must defer the complete legato target');
+      rodReservationDeferrals++;
+    }
+  }
+
+  const panicBurst = bursts.find(burst => burst.kind === 'panic'
+    && burst.firstCycle >= plan.buttonIntervals[0].start);
+  assert(panicBurst, 'Mute press did not produce a panic burst');
+  const panicAge = panicBurst.firstCycle - plan.buttonIntervals[0].start;
+  assert(panicAge >= 0 && panicAge < 2 * schedulerWindowCycles,
+    `Panic latency exceeded two scheduler windows: ${panicAge} cycles`);
+
+  const timelines = buildControllerTimelines(messages, settings, threeByteOnly);
+  const controllerAges = {};
+  const ageLimit = (settings ? 6 : 3) * schedulerWindowCycles;
+  for (const [name, timeline] of Object.entries(timelines)) {
+    assert(timeline.length, `${name} controller emitted no values during stress`);
+    let worst = 0;
+    for (let index = 0; index < plan.probes.length; ++index) {
+      const event = plan.probes[index];
+      if (name === 'bend' && !event.noteActive) continue;
+      const before = lastTimelineValue(timeline, point => point.endCycle < event.cycle);
+      const nextCycle = index + 1 < plan.probes.length
+        ? plan.probes[index + 1].cycle : plan.rapidStartCycle;
+      const changed = timeline.find(point => point.cycle >= event.cycle
+        && point.cycle < nextCycle && point.value !== before.value);
+      assert(changed, `${name} controller did not publish a changed value after ${event.ms} ms`);
+      worst = Math.max(worst, changed.endCycle - event.cycle);
+    }
+    assert(worst < ageLimit,
+      `${name} controller age ${worst} exceeded ${ageLimit} cycles`);
+    controllerAges[name] = worst;
+
+    const rapidMessages = timeline.filter(point => point.cycle >= plan.rapidStartCycle
+      && point.cycle < plan.rapidEndCycle);
+    assert(rapidMessages.length > 0, `${name} controller emitted nothing in rapid stress`);
+    assert(rapidMessages.length < plan.rapidEventCount,
+      `${name} controller did not demonstrate deliberate latest-value coalescing`);
+  }
+
+  // Returning to the initial physical state must eventually reproduce the
+  // newest complete controller snapshot. Bend is relative to the active note;
+  // the absolute rod controller is the stable pitch oracle instead.
+  for (const [name, timeline] of Object.entries(timelines)) {
+    if (name === 'bend') continue;
+    const initial = lastTimelineValue(timeline,
+      point => point.endCycle < plan.probes[0].cycle);
+    const finalCandidates = timeline.filter(point => point.endCycle >= plan.finalStateCycle);
+    assert(finalCandidates.length,
+      `${name} controller emitted no final-state observation after coalescing`);
+    const final = finalCandidates.at(-1);
+    // Instruction-boundary stimulus jitter can keep a filtered integer result
+    // alternating by one MIDI count for the same nominal oscillator period.
+    assert(Math.abs(final.value - initial.value) <= 1,
+      `${name} controller failed to deliver the newest settled value after coalescing`);
+  }
+
+  const scheduledRapidBursts = bursts.filter(burst => burst.kind === 'scheduled'
+    && burst.firstCycle >= plan.rapidStartCycle
+    && burst.firstCycle < plan.rapidEndCycle);
+  assert(scheduledRapidBursts.length >= 20,
+    'Rapid stress did not exercise enough scheduler windows');
+  let worstSchedulerSlip = 0;
+  for (let index = 1; index < scheduledRapidBursts.length; ++index) {
+    const interval = scheduledRapidBursts[index].firstCycle
+      - scheduledRapidBursts[index - 1].firstCycle;
+    // Latest-value coalescing can legitimately produce a quiet scheduler
+    // visit when several source updates quantize to the same MIDI value.
+    // Measure phase error against the nearest whole scheduler interval.
+    const windows = Math.max(1, Math.round(interval / schedulerWindowCycles));
+    const slip = Math.abs(interval - windows * schedulerWindowCycles);
+    assert(slip < schedulerWindowCycles / 2,
+      `Scheduler burst lost its window phase: ${slip} cycles`);
+    worstSchedulerSlip = Math.max(worstSchedulerSlip, slip);
+  }
+
+  return {
+    maxScheduledBurstBytes: Math.max(...bursts.filter(burst => burst.kind === 'scheduled')
+      .map(burst => burst.byteCount)),
+    maxScheduledBurstWireUs: Math.max(...bursts.filter(burst => burst.kind === 'scheduled')
+      .map(burst => burst.byteCount)) * 320,
+    panicAgeCycles: panicAge,
+    worstSchedulerSlipCycles: worstSchedulerSlip,
+    controllerAgeCycles: controllerAges,
+    rapidSourceUpdates: plan.rapidEventCount,
+    rapidScheduledBursts: scheduledRapidBursts.length,
+    lifecycle,
+    rodReservationDeferrals,
+  };
+}
+
+function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
+    scenarioName = 'baseline', calibrationProfile = 'valid-default') {
   const scenario = scenarios[scenarioName];
   assert(scenario, `Unknown scenario: ${scenarioName}`);
   const cpu = new avr.CPU(flash);
@@ -225,13 +740,79 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
   const adc = new avr.AVRADC(cpu, avr.adcConfig);
   adc.channelValues.fill(adcVoltage(512));
 
-  // Seed 700 Hz calibration baselines. Fresh settings leave the MIDI area erased.
+  // Calibration and controller settings use independent EEPROM records. Most
+  // controller tests boot from a valid 700 Hz record; the explicit legacy
+  // profile covers the slower one-time migration transaction.
   const eeprom = new avr.EEPROMMemoryBackend(1024);
   const calibration = new DataView(eeprom.memory.buffer);
-  calibration.setInt16(0, 2048, true);
-  calibration.setInt16(2, 2048, true);
-  calibration.setInt32(4, 22857, true);
-  calibration.setInt32(8, 22857, true);
+  writeLegacyCalibration(eeprom.memory, defaultCalibration);
+  let expectedCalibration = defaultCalibration;
+  let legacyCalibrationBefore = null;
+  if (calibrationProfile === 'valid') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord(savedCalibration, 7), calibrationSlotA);
+    expectedCalibration = savedCalibration;
+  } else if (calibrationProfile === 'bad-crc') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    const corrupt = makeCalibrationRecord(savedCalibration, 7);
+    corrupt[20] ^= 1;
+    eeprom.memory.set(corrupt, calibrationSlotA);
+  } else if (calibrationProfile === 'bad-magic') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    const badMagic = makeCalibrationRecord(savedCalibration, 7);
+    badMagic[0] ^= 1;
+    eeprom.memory.set(badMagic, calibrationSlotA);
+  } else if (calibrationProfile === 'bad-version') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    const badVersion = makeCalibrationRecord(savedCalibration, 7);
+    badVersion[4] = calibrationVersion + 1;
+    eeprom.memory.set(updateCalibrationRecordCrc(badVersion), calibrationSlotA);
+  } else if (calibrationProfile === 'bad-size') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    const badSize = makeCalibrationRecord(savedCalibration, 7);
+    badSize[5] = calibrationPayloadSize - 1;
+    eeprom.memory.set(updateCalibrationRecordCrc(badSize), calibrationSlotA);
+  } else if (calibrationProfile === 'bad-semantic') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord({
+      ...savedCalibration,
+      pitchDac: calibrationDacMax + 1,
+      volumePeriod: calibrationPeriodMin - 1,
+    }, 7), calibrationSlotA);
+  } else if (calibrationProfile === 'torn') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord(savedCalibration, 7), calibrationSlotA);
+    const torn = makeCalibrationRecord(newerCalibration, 8);
+    torn[0] = 0xff;
+    torn[1] = 0xff;
+    eeprom.memory.set(torn, calibrationSlotB);
+    expectedCalibration = savedCalibration;
+  } else if (calibrationProfile === 'dual') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord(savedCalibration, 7), calibrationSlotA);
+    eeprom.memory.set(makeCalibrationRecord(newerCalibration, 8), calibrationSlotB);
+    expectedCalibration = newerCalibration;
+  } else if (calibrationProfile === 'wrap') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord(savedCalibration, 0xffff), calibrationSlotA);
+    eeprom.memory.set(makeCalibrationRecord(newerCalibration, 0), calibrationSlotB);
+    expectedCalibration = newerCalibration;
+  } else if (calibrationProfile === 'tie') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+    eeprom.memory.set(makeCalibrationRecord(savedCalibration, 7), calibrationSlotA);
+    eeprom.memory.set(makeCalibrationRecord(newerCalibration, 7), calibrationSlotB);
+    expectedCalibration = newerCalibration;
+  } else if (calibrationProfile === 'legacy') {
+    writeLegacyCalibration(eeprom.memory, legacyCalibration);
+    legacyCalibrationBefore = eeprom.memory.slice(0, calibrationPayloadSize);
+    expectedCalibration = legacyCalibration;
+  } else if (calibrationProfile === 'invalid-legacy') {
+    eeprom.memory.fill(0xff, 0, calibrationPayloadSize);
+  } else {
+    assert.equal(calibrationProfile, 'valid-default',
+      'Unknown calibration profile: ' + calibrationProfile);
+    eeprom.memory.set(makeCalibrationRecord(defaultCalibration, 1), calibrationSlotA);
+  }
   // These boot-time EEPROM images verify validation, selection, and fallback.
   // They do not inject power loss or write faults while save_parameters runs.
   let expectedSettings = null;
@@ -290,8 +871,10 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
   new avr.AVREEPROM(cpu, eeprom);
   const bytes = [];
   const audioBytes = [];
+  const dac2Bytes = [];
   spi.onByte = value => {
     if (!(cpu.data[avr.portBConfig.PORT] & 0x04)) audioBytes.push(value);
+    if (!(cpu.data[avr.portBConfig.PORT] & 0x02)) dac2Bytes.push(value);
     cpu.addClockEvent(() => spi.completeTransfer(0), spi.transferCycles);
   };
   serial.onByteTransmit = value => bytes.push({cycle: cpu.cycles, value});
@@ -308,13 +891,23 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
   let nextSample = 256 + (phase * 37) % 512;
   let nextPitch = 3500 + (phase * 971) % 9000;
   let nextVolume = 7100 + (phase * 1229) % 7500;
+  const stressPlan = scenario.stress ? makeStressPlan(phase) : null;
+  let pitchHalfPeriod = stressPlan ? stressPlan.approach.pitchHalfPeriod : 0;
+  let volumeHalfPeriod = stressPlan ? stressPlan.approach.volumeHalfPeriod : 0;
+  let periodEventIndex = 0;
+  // A real legacy migration transaction takes roughly 75 ms on the AVR
+  // EEPROM. Keep the performance stimulus relative to completed startup so
+  // this one profile observes the same play interval as all other boots.
+  const startupAllowanceMs = calibrationProfile === 'legacy' ? 100 : 0;
   const muteCycle = scenario.mute
-    ? 80 * cyclesPerMs + (phase * 1601) % 32000
+    ? (80 + startupAllowanceMs) * cyclesPerMs + (phase * 1601) % 32000
     : Infinity;
-  const stopCycle = scenario.durationMs * cyclesPerMs;
-  const sourceStopCycle = stopCycle - cyclesPerMs;
+  const stopCycle = (scenario.durationMs + startupAllowanceMs) * cyclesPerMs;
+  // A full 12-byte DIN burst occupies 3.84 ms. Stop the stress clock five
+  // milliseconds early so the final accepted transaction is fully observable.
+  const sourceStopCycle = stopCycle - (scenario.stress ? 5 : 1) * cyclesPerMs;
   const stimulusEvents = scenario.events.map(event => ({
-    cycle: event.ms * cyclesPerMs,
+    cycle: (event.ms + startupAllowanceMs) * cyclesPerMs,
     channel: event.channel,
     raw: event.raw,
   }));
@@ -335,6 +928,12 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
       const event = stimulusEvents[stimulusIndex++];
       adc.channelValues[event.channel] = adcVoltage(event.raw);
     }
+    while (stressPlan && periodEventIndex < stressPlan.periodEvents.length
+        && cpu.cycles >= stressPlan.periodEvents[periodEventIndex].cycle) {
+      const event = stressPlan.periodEvents[periodEventIndex++];
+      pitchHalfPeriod = event.pitchHalfPeriod;
+      volumeHalfPeriod = event.volumeHalfPeriod;
+    }
     if (cpu.cycles >= nextSample && nextSample < sourceStopCycle) {
       sample = !sample;
       portD.setPin(3, sample);
@@ -352,14 +951,19 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
         cpu.data[t1.ICR + 1] = cpu.data[t1.TCNT + 1];
         cpu.setInterruptFlag(captureIRQ);
       }
-      nextPitch += cpu.cycles < 40 * cyclesPerMs ? 9000 : 6800;
+      nextPitch += stressPlan ? pitchHalfPeriod
+        : (cpu.cycles < 40 * cyclesPerMs ? 9000 : 6800);
     }
     if (cpu.cycles >= nextVolume) {
       volume = !volume;
       portD.setPin(2, volume);
-      nextVolume += cpu.cycles < 40 * cyclesPerMs ? 7500 : 9800;
+      nextVolume += stressPlan ? volumeHalfPeriod
+        : (cpu.cycles < 40 * cyclesPerMs ? 7500 : 9800);
     }
-    const press = cpu.cycles >= muteCycle && cpu.cycles < muteCycle + 20 * cyclesPerMs;
+    const press = stressPlan
+      ? stressPlan.buttonIntervals.some(interval => cpu.cycles >= interval.start
+          && cpu.cycles < interval.end)
+      : cpu.cycles >= muteCycle && cpu.cycles < muteCycle + 20 * cyclesPerMs;
     if (press !== buttonDown) {
       portD.setPin(6, !press);
       buttonDown = press;
@@ -404,6 +1008,42 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
     assert.equal(audioBytes.length, completedSamples * 2,
       'Audio-enabled build must write one U6 word per completed sample');
   }
+  assert.equal(dac2Bytes.length, 4,
+    'Startup must write exactly one pitch and one volume calibration word to DAC2');
+  const startupDac2Words = [
+    (dac2Bytes[0] << 8) | dac2Bytes[1],
+    (dac2Bytes[2] << 8) | dac2Bytes[3],
+  ];
+  assert.deepEqual(startupDac2Words, [
+    0x7000 | expectedCalibration.pitchDac,
+    0xf000 | expectedCalibration.volumeDac,
+  ], 'Startup DAC2 words must come from the selected calibration or safe defaults');
+  if (calibrationProfile === 'legacy') {
+    assert.deepEqual(eeprom.memory.slice(0, calibrationPayloadSize), legacyCalibrationBefore,
+      'Legacy migration must preserve bytes 0..11 exactly');
+    assert(calibrationRecordIsValid(eeprom.memory, calibrationSlotA),
+      'Legacy migration must create a valid slot-A record');
+    assert.deepEqual(calibrationPayloadFromRecord(eeprom.memory, calibrationSlotA),
+      legacyCalibration, 'Migrated record must reproduce the complete legacy payload');
+    assert.equal(calibration.getUint16(calibrationSlotA + 6, true), 1,
+      'First migrated calibration record must start at sequence 1');
+    assert(eeprom.memory.slice(calibrationSlotB,
+      calibrationSlotB + calibrationRecordSize).every(value => value === 0xff),
+    'Legacy migration must leave the alternate slot erased');
+  }
+  if (calibrationProfile === 'invalid-legacy') {
+    assert(eeprom.memory.slice(0, calibrationPayloadSize).every(value => value === 0xff),
+      'Invalid legacy bytes must not be rewritten as an apparently valid calibration');
+    assert(!calibrationRecordIsValid(eeprom.memory, calibrationSlotA)
+      && !calibrationRecordIsValid(eeprom.memory, calibrationSlotB),
+    'Invalid legacy data must not create a versioned calibration record');
+  }
+  if (['bad-crc', 'bad-magic', 'bad-version', 'bad-size', 'bad-semantic']
+      .includes(calibrationProfile)) {
+    assert(!calibrationRecordIsValid(eeprom.memory, calibrationSlotA)
+      && !calibrationRecordIsValid(eeprom.memory, calibrationSlotB),
+    'Rejected calibration records must not be silently repaired from invalid legacy data');
+  }
   if (profile === 'legacy') {
     assert(eeprom.memory.slice(12, 32).every(value => value === 0xff),
       'Legacy MIDI settings must be physically erased');
@@ -429,6 +1069,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
   const saved = expectedSettings !== null;
   const channel = saved ? expectedSettings.channel : 1;
   const pressureEnabled = saved && expectedSettings.aftertouch === 1 && !threeByteOnly;
+  let stressMetrics = null;
   if (scenarioName === 'baseline') {
     assert.deepEqual(statuses, saved
       ? [0x90 | channel, 0xb0 | channel, ...(pressureEnabled ? [0xd0 | channel] : []), 0xe0 | channel]
@@ -547,22 +1188,31 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted, scen
       'The stationary enable stimulus must exercise a nonzero Channel Pressure value');
     assert(enabledPressure[0].cycle - enableCycle < 20 * cyclesPerMs,
       'Channel Pressure current value must be published promptly when enabled');
+    // The raw ADC stimulus can land immediately after a scheduler snapshot,
+    // so one already-observed nonzero value may still leave the UART first.
     const releasedPressure = messages.find(message => message.cycle >= disableCycle
-      && message.status === pressureStatus);
+      && message.status === pressureStatus && message.data[0] === 0);
     assert(releasedPressure,
       'Disabling Channel Pressure must publish an explicit zero release');
-    assert.equal(releasedPressure.data[0], 0,
-      'The first Channel Pressure message after disable must release to zero');
     assert(releasedPressure.cycle - disableCycle < 20 * cyclesPerMs,
       'Channel Pressure zero release must be published promptly when disabled');
+    assert(!messages.some(message => message.cycle > releasedPressure.cycle
+      && message.status === pressureStatus && message.data[0] !== 0),
+    'No stale nonzero Channel Pressure may follow the explicit zero release');
+  } else if (scenarioName === 'schedulerStress') {
+    stressMetrics = analyzeSchedulerStress(messages, stressPlan, expectedSettings,
+      threeByteOnly, nominalBaud);
   }
   return {
     nominalBaud, actualBaud: serial.baudRate,
     framing: threeByteOnly ? 'three-byte' : 'variable-length', messages: messages.length,
-    bytes: bytes.length, profile, phase, scenario: scenarioName,
+    bytes: bytes.length, profile, calibrationProfile, phase, scenario: scenarioName,
     statuses, controls, audioBytes: audioBytes.length,
+    startupDac2Words,
     enabledEdges, completedSamples,
     minVectorToReturn, maxVectorToReturn, maxEdgeToVector, maxEdgeToReturn, overlaps,
+    stressMetrics,
+    phaseSignature: stressPlan ? stressPlan.phaseSignature : undefined,
   };
 }
 
@@ -572,33 +1222,59 @@ const profileNames = [
   '--saved', '--corrupt', '--bad-pair', '--bad-magic', '--bad-version',
   '--bad-size', '--both-invalid', '--torn', '--dual', '--wrap', '--tie', '--legacy',
 ];
+const calibrationProfileNames = new Map([
+  ['--cal-valid', 'valid'],
+  ['--cal-bad-crc', 'bad-crc'],
+  ['--cal-bad-magic', 'bad-magic'],
+  ['--cal-bad-version', 'bad-version'],
+  ['--cal-bad-size', 'bad-size'],
+  ['--cal-bad-semantic', 'bad-semantic'],
+  ['--cal-torn', 'torn'],
+  ['--cal-dual', 'dual'],
+  ['--cal-wrap', 'wrap'],
+  ['--cal-tie', 'tie'],
+  ['--cal-legacy', 'legacy'],
+  ['--cal-invalid-legacy', 'invalid-legacy'],
+]);
 const scenarioNames = new Map([
   ['--channel-change', 'channelChange'],
   ['--loop-reassign', 'loopReassign'],
   ['--rod-reassign', 'rodReassign'],
   ['--aftertouch-toggle', 'aftertouchToggle'],
 ]);
+const stressOptionNames = new Set(['--stress-default', '--stress-expressive']);
 const validOptions = new Set([
-  '--sweep', '--variable-length', '--audio-enabled',
-  ...profileNames, ...scenarioNames.keys(),
+  '--sweep', '--variable-length', '--audio-enabled', ...stressOptionNames,
+  ...profileNames, ...calibrationProfileNames.keys(), ...scenarioNames.keys(),
 ]);
 const profileOptions = args.filter(value => profileNames.includes(value));
+const calibrationProfileOptions = args.filter(value => calibrationProfileNames.has(value));
 const scenarioOptions = args.filter(value => scenarioNames.has(value));
+const stressOptions = args.filter(value => stressOptionNames.has(value));
 const options = new Set(args);
 assert(path && [31250, 57600, 115200].includes(nominalBaud)
     && args.every(value => validOptions.has(value))
     && options.size === args.length
     && profileOptions.length <= 1
-    && scenarioOptions.length <= 1,
+    && calibrationProfileOptions.length <= 1
+    && scenarioOptions.length <= 1
+    && stressOptions.length <= 1
+    && !(scenarioOptions.length && stressOptions.length),
   'Usage: node tests/check-midi.cjs <Uno .hex> <31250|57600|115200> '
     + '[--saved|--corrupt|--bad-pair|--bad-magic|--bad-version|--bad-size|'
     + '--both-invalid|--torn|--dual|--wrap|--tie|--legacy] '
+    + '[--cal-valid|--cal-bad-crc|--cal-bad-magic|--cal-bad-version|--cal-bad-size|'
+    + '--cal-bad-semantic|--cal-torn|--cal-dual|--cal-wrap|--cal-tie|--cal-legacy|'
+    + '--cal-invalid-legacy] '
     + '[--channel-change|--loop-reassign|--rod-reassign|--aftertouch-toggle] '
-    + '[--variable-length] [--audio-enabled] [--sweep]');
+    + '[--variable-length] [--audio-enabled] [--sweep] '
+    + '[--stress-default|--stress-expressive]');
 const flash = loadUnoFlash(path);
 const threeByteOnly = !options.has('--variable-length');
 const audioMuted = !options.has('--audio-enabled');
 const scenarioName = scenarioOptions.length ? scenarioNames.get(scenarioOptions[0]) : 'baseline';
+const calibrationProfile = calibrationProfileOptions.length
+  ? calibrationProfileNames.get(calibrationProfileOptions[0]) : 'valid-default';
 
 function assertTiming(trace) {
   assert.equal(trace.overlaps, 0,
@@ -608,9 +1284,71 @@ function assertTiming(trace) {
       + trace.profile + ' phase ' + trace.phase + ' took ' + trace.maxEdgeToReturn + ' cycles');
 }
 
-if (options.has('--sweep')) {
+if (stressOptions.length) {
+  const expressive = options.has('--stress-expressive');
+  assert.equal(nominalBaud, 31250, 'Scheduler stress is defined at DIN MIDI baud');
+  assert.equal(audioMuted, true, 'Scheduler stress uses the controller-only build');
+  assert.equal(calibrationProfileOptions.length, 0,
+    'Scheduler stress boots from the normal valid calibration record');
+  if (expressive) {
+    assert.deepEqual(profileOptions, ['--saved'],
+      'Expressive stress requires the saved maximal controller profile');
+    assert.equal(threeByteOnly, false,
+      'Expressive stress requires standards-aware variable-length MIDI');
+  } else {
+    assert.equal(profileOptions.length, 0,
+      'Default stress uses the fresh two-CC controller profile');
+    assert.equal(threeByteOnly, true,
+      'Default stress uses conservative three-byte framing');
+  }
+  assert(stressDurationMs > 1000, 'Scheduler stress must exceed one simulated second');
+  const phaseCount = expressive ? 32 : 1;
+  const profile = expressive ? 'saved' : 'fresh';
+  const traces = [];
+  for (let phase = 0; phase < phaseCount; ++phase) {
+    const trace = run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
+      'schedulerStress', 'valid-default');
+    assertTiming(trace);
+    traces.push(trace);
+  }
+  assert.equal(new Set(traces.map(trace => trace.phaseSignature)).size, phaseCount,
+    'Scheduler stress phase vectors must be unique');
+
+  const controllerAgeCycles = {};
+  for (const trace of traces) {
+    for (const [name, age] of Object.entries(trace.stressMetrics.controllerAgeCycles)) {
+      controllerAgeCycles[name] = Math.max(controllerAgeCycles[name] || 0, age);
+    }
+  }
+  const rodReservationDeferrals = traces.reduce((sum, trace) =>
+    sum + trace.stressMetrics.rodReservationDeferrals, 0);
+  if (expressive) {
+    assert(rodReservationDeferrals > 0,
+      'The 32-phase expressive stress did not force the paired-rod legato deferral path');
+  }
+  console.log(JSON.stringify({
+    summary: expressive ? 'expressive scheduler stress' : 'default scheduler stress',
+    phases: phaseCount,
+    durationMs: stressDurationMs,
+    maxScheduledBurstBytes: Math.max(...traces.map(trace =>
+      trace.stressMetrics.maxScheduledBurstBytes)),
+    maxScheduledBurstWireUs: Math.max(...traces.map(trace =>
+      trace.stressMetrics.maxScheduledBurstWireUs)),
+    worstControllerAgeCycles: controllerAgeCycles,
+    worstSchedulerSlipCycles: Math.max(...traces.map(trace =>
+      trace.stressMetrics.worstSchedulerSlipCycles)),
+    worstPanicAgeCycles: Math.max(...traces.map(trace =>
+      trace.stressMetrics.panicAgeCycles)),
+    rodReservationDeferrals,
+    maxEdgeToReturn: Math.max(...traces.map(trace => trace.maxEdgeToReturn)),
+    completedSamples: traces.reduce((sum, trace) => sum + trace.completedSamples, 0),
+    overlaps: traces.reduce((sum, trace) => sum + trace.overlaps, 0),
+  }));
+} else if (options.has('--sweep')) {
   assert.equal(nominalBaud, 31250, 'The phase sweep uses a 31,250-baud build');
   assert.equal(profileOptions.length, 0, 'The sweep selects its own profiles');
+  assert.equal(calibrationProfileOptions.length, 0,
+    'The sweep uses the normal valid calibration profile');
   assert.equal(scenarioName, 'baseline', 'The sweep selects the baseline scenario');
   for (const profile of ['fresh', 'saved']) {
     const traces = Array.from({length: 16}, (_, phase) =>
@@ -635,7 +1373,8 @@ if (options.has('--sweep')) {
     'The channel-change regression requires --saved');
   assert(scenarioName !== 'aftertouchToggle' || !threeByteOnly,
     'The aftertouch toggle regression requires --variable-length');
-  const trace = run(flash, nominalBaud, 0, profile, threeByteOnly, audioMuted, scenarioName);
+  const trace = run(flash, nominalBaud, 0, profile, threeByteOnly, audioMuted,
+    scenarioName, calibrationProfile);
   console.log(JSON.stringify(trace));
   assertTiming(trace);
 }
