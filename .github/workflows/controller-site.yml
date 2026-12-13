@@ -1,0 +1,51 @@
+name: Controller site
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'scripts/test-site.cjs', '.github/workflows/controller-site.yml']
+  pull_request:
+    paths: ['site/**', 'scripts/test-site.cjs', '.github/workflows/controller-site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the controller and simulate Web Serial in Chromium
+        run: |
+          node --check site/controller.js
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node scripts/test-site.cjs
+      - name: Upload only the public site
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

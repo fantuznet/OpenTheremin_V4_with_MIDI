@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#131413">
+  <meta name="description" content="Play a theremin, inspect your V4 MIDI controller over USB and install the Arduino Uno firmware.">
+  <title>OpenTheremin V4 · MIDI controller</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="controller.js" defer></script>
+</head>
+<body>
+<nav aria-label="Project">
+  <a class="brand" href="#instrument"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M2 17v6M9 10v20M16 3v34M23 8v24M30 16v8M38 11v18"/></svg>OpenTheremin</a>
+  <div><a href="#setup">Setup</a><a href="#calibration">Calibration</a><a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI" aria-label="Firmware source on GitHub">GitHub ↗</a></div>
+</nav>
+<main>
+  <header>
+    <div>
+      <h1>OpenTheremin <span>V4</span></h1>
+      <p>Play the controller here or connect a V4 to check both antennas.</p>
+    </div>
+    <a class="primary" href="#downloads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Get firmware <b>v2.2.0</b></a>
+  </header>
+  <section id="instrument" aria-label="Interactive controller">
+    <div class="rack">
+      <div class="glass">
+        <div class="tools">
+          <div><span class="lamp" id="lamp"></span><span id="source">Touch demo</span></div>
+          <div class="pitch"><output id="note">A4</output> <output id="freq">440 Hz</output></div>
+        </div>
+        <div id="pad" tabindex="0" role="group" aria-label="Pitch and level pad" aria-describedby="help">
+          <canvas id="scope" aria-hidden="true"></canvas>
+          <span class="vertical">Level ↑</span>
+          <span class="horizontal">Pitch →</span>
+          <span id="hint">Hold &amp; drag to play</span>
+        </div>
+        <div class="scale" aria-hidden="true"><span>C3</span><span>G3</span><span>C4</span><span>G4</span><span>C5</span><span>G5</span><span>C6</span></div>
+        <div class="keys" id="keys" aria-label="Play one octave"></div>
+      </div>
+      <div class="monitor">
+        <div class="tools"><h2>MIDI monitor</h2><span class="badge">CH 2</span></div>
+        <div class="channels">
+          <div class="meter rod">
+            <label for="rod">Pitch rod <span>CC18</span></label>
+            <div><output id="rodVal">74</output><code id="rodHex">B1 12 4A</code></div>
+            <meter id="rod" min="0" max="127" value="74"></meter>
+          </div>
+          <div class="meter loop">
+            <label for="loop">Volume loop <span>CC7</span></label>
+            <div><output id="loopVal">0</output><code id="loopHex">B1 07 00</code></div>
+            <meter id="loop" min="0" max="127" value="0"></meter>
+          </div>
+        </div>
+        <div class="tools"><label for="vol">Browser audio</label><output id="gain">20%</output></div>
+        <input type="range" min="0" max="100" value="20" id="vol">
+        <div class="actions"><button id="connect">Connect USB</button><button id="stop">Stop <kbd>Esc</kbd></button></div>
+        <p id="status" role="status">Demo values only. No MIDI is sent.</p>
+      </div>
+    </div>
+    <p id="help">Drag right for higher pitch and up for more level. Play with <kbd>A</kbd>–<kbd>K</kbd> or use the pad’s arrow keys. Press <kbd>Esc</kbd> to stop and disconnect.</p>
+    <noscript>Enable JavaScript for the demo and USB monitor. All downloads and setup instructions work without it.</noscript>
+  </section>
+  <div class="handoff">
+    <p><strong>Play from your phone.</strong> Use tilt or pair with another browser. For MIDI output, choose an existing destination in Bridge’s browser instrument.</p>
+    <a href="https://fantuz.github.io/OpenTheremin-Bridge/">Play OpenTheremin Bridge ↗</a>
+  </div>
+  <section class="chapter" id="setup">
+    <h2>Set up your controller</h2>
+    <p>Use a USB data cable. Connect only one app to the serial port at a time.</p>
+    <ol class="steps">
+      <li><h3>Upload the sketch</h3><p>Record your current MIDI settings first. The first upgrade clears legacy MIDI settings and preserves valid antenna calibration.</p>
+        <p>Extract the <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.2.0.zip">source ZIP</a>. Keep the sketch folder intact. In Arduino IDE, open <code>Software/Open_Theremin_V4/Open_Theremin_V4.ino</code>.</p>
+        <p>Select <strong>Arduino AVR Boards → Arduino Uno</strong> and the V4’s side USB port. For Eurorack, temporarily disconnect the rear ribbon cable. Close serial apps, then verify and upload.</p></li>
+      <li><h3>Check the antennas</h3>
+        <p>In a browser with Web Serial, close the desktop Bridge and Serial Monitor. Choose <a href="#connect">Connect USB</a> above and select the V4’s CH340. Opening the port can reset the board. Wait for blue Play.</p>
+        <p>Move one hand at a time. The default profile sends channel 2 CC7 and CC18 at <strong>31,250 baud</strong>. Saved settings can change these assignments. Browser audio is local. The controller build mutes the board’s audio output.</p>
+        <p>The monitor reads the default controls only. It never writes to the V4. Press <strong>Stop</strong> before opening another app.</p></li>
+      <li><h3>Map MIDI controls</h3>
+        <p>Open <a href="https://github.com/fantuz/OpenTheremin-Bridge/releases/latest">desktop Bridge</a>, select your serial port and choose <strong>Create virtual port — OpenTheremin MIDI</strong> where supported, or an existing port such as loopMIDI. Start Bridge.</p>
+        <p>Select the same input in your receiver. Leave its matching output unselected. Use MIDI Learn to assign each antenna to a separate continuous control in rekordbox.</p>
+        <a href="https://github.com/fantuz/OpenTheremin-Bridge#desktop-quick-start">Desktop setup guide ↗</a></li>
+    </ol>
+  </section>
+  <section class="chapter" id="calibration">
+    <h2>Calibrate or save</h2>
+    <p>Leave the lower Parameter and Value knobs alone. Only the top two positions select whether to save.</p>
+    <div class="modes">
+      <div><h3>Calibration only</h3><p>Set the upper Volume and Pitch knobs near center. Exact alignment is unnecessary. Your saved MIDI settings stay unchanged.</p></div>
+      <div><h3>Calibrate and save</h3><p>Turn Volume fully left and Pitch fully right. Two brief flashes of both LEDs at the end confirm a verified save. Return the upper knobs near center.</p></div>
+    </div>
+    <p>In either case hold Function for just over two seconds until calibration starts, then release and step clear of both antennas. Wait for blue Play. A short tap toggles Play and Mute.</p>
+    <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/blob/main/Antiseche%20open%20theremin%20PnB.pdf">MrDham’s original MIDI menu diagram (PDF) ↗</a>
+  </section>
+  <section class="chapter" id="downloads">
+    <h2>Downloads</h2>
+    <p>V4 controller firmware · v2.2.0 · Arduino Uno, 16 MHz · Muted audio</p>
+    <div class="downloads">
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.2.0.zip"><strong>Arduino IDE source</strong><span>ZIP ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.2.0/OpenThereminV4-controller-31250-bridge3-muted-v2.2.0.hex"><strong>Sketch-only HEX</strong><span>Existing Uno bootloader ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.2.0/SHA256SUMS"><strong>Verify the HEX</strong><span>SHA-256 ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.2.0"><strong>Firmware release notes</strong><span>GitHub ↗</span></a>
+      <a href="https://github.com/fantuz/OpenTheremin-Bridge/releases/latest"><strong>Desktop Bridge</strong><span>Windows, macOS &amp; Linux ↗</span></a>
+    </div>
+    <p>The desktop USB route has been tested with a physical V4. Direct Web Serial on this page still needs hardware confirmation, as do <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/6">DIN output</a> and <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/12">MCU TX timing</a>.</p>
+  </section>
+</main>
+<footer>Based on <a href="https://github.com/GaudiLabs/OpenThereminV4">GaudiLabs OpenTheremin V4</a> and <a href="https://github.com/MrDham/OpenTheremin_V4_with_MIDI">MrDham’s MIDI firmware</a>. <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/blob/main/LICENSE">License</a></footer>
+</body>
+</html>
