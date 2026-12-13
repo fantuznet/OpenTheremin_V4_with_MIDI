@@ -33,6 +33,15 @@ const root='https://fantuznet.github.io/OpenTheremin_V4_with_MIDI/';
         }},configurable:true});
       });
       await page.goto(root);
+      const repo='https://github.com/fantuznet/OpenTheremin_V4_with_MIDI';
+      const version=await page.locator('a[href="#downloads"] b').innerText();
+      assert.match(version,/^v\d+\.\d+\.\d+$/);
+      const links=await page.locator('#downloads a').evaluateAll(list=>list.map(a=>a.href));
+      for(const file of ['OpenThereminV4-midi-only-31250.hex','OpenThereminV4-audio-midi-31250.hex','SHA256SUMS']){
+        assert(links.includes(repo+'/releases/download/'+version+'/'+file));
+      }
+      assert(links.includes(repo+'/archive/refs/tags/'+version+'.zip'));
+      assert(links.includes(repo+'/releases/tag/'+version));
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert(await page.evaluate(()=>[...document.links].filter(a=>a.hash&&a.href.startsWith(location.href)).every(a=>document.getElementById(a.hash.slice(1)))));
       assert.deepEqual(await page.evaluate(()=>portEvents),[]);
