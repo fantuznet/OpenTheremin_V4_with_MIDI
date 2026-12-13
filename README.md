@@ -16,7 +16,9 @@ Use an OpenTheremin V4 as a hands-free MIDI controller for rekordbox or another 
 
 | Component | Availability |
 | --- | --- |
-| Arduino firmware | [Stable v2.2.0 release](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.2.0) · [Source ZIP](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.2.0.zip) · [Sketch-only HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.2.0/OpenThereminV4-controller-31250-bridge3-muted-v2.2.0.hex) · [SHA-256 checksums](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.2.0/SHA256SUMS) |
+| Arduino firmware | [Stable v2.3.0 release](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) · [Source ZIP](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.0.zip) · [SHA-256 checksums](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/SHA256SUMS) |
+| MIDI only · default | [Muted HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-midi-only-31250.hex) for a dedicated controller |
+| Audio + MIDI | [Instrument HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-audio-midi-31250.hex) for simultaneous onboard sound and MIDI · [Playing guide](docs/audio.md) |
 | Desktop Bridge | [Latest stable installers and portable downloads](https://github.com/fantuz/OpenTheremin-Bridge/releases/latest) for Windows x64, macOS Intel and Apple Silicon, and Linux x86-64. [Bridge v0.4.0](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.4.0) supports a built-in Windows 11 MIDI port and existing destinations such as loopMIDI. |
 
 The firmware builds on [MrDham V2.1](https://github.com/MrDham/OpenTheremin_V4_with_MIDI/releases/tag/V2.1), a fork of [GaudiLabs/OpenThereminV4](https://github.com/GaudiLabs/OpenThereminV4). [fantuz/OpenThereminV4](https://github.com/fantuz/OpenThereminV4) tracks the GaudiLabs reference line for hardware and firmware comparisons. This controller fork keeps the original eight-position [settings menu](#settings) and [calibration and save gestures](#calibration-and-configuration-saving).
@@ -46,6 +48,7 @@ MIDI output is bounded to 12 complete bytes per nominal 4.512 ms scheduler visit
 
 ## Verification
 
+- **v2.3.0 Audio + MIDI.** The two [release images](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) match RC1 byte for byte. A speaker check confirmed onboard sound. With Bridge v0.4.0 on Windows, two receivers each matched all 7,358 complete messages during a one-minute hardware run. Synthetic tests checked all registers and timbres, slides, vibrato, volume fades and Play/Mute. The simulated audio does not establish analog fidelity or physical latency. [Uno CI](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49173415635)
 - **Firmware on hardware.** The default build passed calibration, controller-settings save, EEPROM retention after a power cycle, and USB MIDI output on a V4. [Firmware bench results](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/11#issuecomment-7625333760)
 - **Windows 11 built-in MIDI port.** A physical V4 running at 31,250 baud delivered channel 2 CC7 and CC18 to MIDI-OX through Bridge v0.4.0. Forwarding recovered after unplugging and reconnecting USB. The operator also reported successful rekordbox use on another PC. [USB and MIDI-OX results](https://github.com/fantuz/OpenTheremin-Bridge/issues/4#issuecomment-7679943944) · [rekordbox confirmation](https://github.com/fantuz/OpenTheremin-Bridge/issues/4#issuecomment-7680422577)
 - **Earlier Windows MIDI forwarding tests.** The tagged Bridge v0.1.0 CLI passed a physical loopMIDI capture. The v0.2.0 RC2 GUI passed live MIDI-OX testing with Monitor set to Decoded, Hex, and Off. The released v0.2.0 Windows installer passed install, launch, and uninstall without the Visual C++ Redistributable. [CLI capture](https://github.com/fantuz/OpenTheremin-Bridge/issues/11#issuecomment-7638112330) · [GUI hardware result](https://github.com/fantuz/OpenTheremin-Bridge/pull/16#issuecomment-7656151258) · [v0.2.0 release notes](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.2.0)
@@ -55,10 +58,14 @@ See the [verification matrix](docs/verification.md), [firmware timing comparison
 
 ## Installation
 
-1. Download and extract the [v2.2.0 firmware source ZIP](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.2.0.zip). Keep the whole `Open_Theremin_V4` folder together.
+Both downloads are sketch-only HEX files for a 16 MHz ATmega328P with the Uno bootloader. Verify the selected HEX against the checksums above before using an Uno-compatible uploader. Switching between v2.3.0 images preserves valid settings and calibration without a save gesture. If you already use the matching RC1 profile, you can skip the upload.
+
+To build from source in Arduino IDE, follow these steps.
+
+1. Download and extract the [v2.3.0 firmware source ZIP](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.0.zip). Keep the whole `Open_Theremin_V4` folder together.
 2. Open [`Software/Open_Theremin_V4/Open_Theremin_V4.ino`](Software/Open_Theremin_V4/Open_Theremin_V4.ino) in Arduino IDE. Install **Arduino AVR Boards** in Boards Manager if needed. Firmware CI uses AVR Boards 1.8.8. Select **Tools → Board → Arduino AVR Boards → Arduino Uno** for the V4's 16 MHz ATmega328P. [Arduino IDE upload guide](https://support.arduino.cc/hc/en-us/articles/4733418441116-Upload-a-sketch-in-Arduino-IDE)
 3. Connect the Theremin's side USB port. Temporarily disconnect the rear ribbon cable on the Eurorack version. Select the instrument's port under **Tools → Port**. Close the Bridge and any serial monitor before uploading.
-4. Leave [`build.h`](Software/Open_Theremin_V4/build.h) at its defaults for USB serial through the Bridge. Click **Verify**, then **Upload**. The firmware uses 31,250 baud, three-byte MIDI compatibility, and muted audio.
+4. In [`build.h`](Software/Open_Theremin_V4/build.h), leave `OT_MUTE_AUDIO=1` for MIDI only or set it to `0` for Audio + MIDI. Both profiles use 31,250 baud and three-byte MIDI compatibility. Click **Verify**, then **Upload**.
 
 ## Try the browser instrument
 
@@ -68,7 +75,7 @@ For tilt controls or a phone paired with a desktop browser, use the [Bridge phon
 
 ## First test on Windows
 
-1. [Upload the Arduino sketch](#installation) and close all other serial connections, including the browser USB monitor. Open [OpenTheremin Bridge](https://github.com/fantuz/OpenTheremin-Bridge/releases/latest), select the V4's COM port and choose **Create virtual port — OpenTheremin MIDI** on a supported Windows 11 system. For loopMIDI, start it first, create a port and choose that existing destination in Bridge. Use **Refresh ports** if needed. Click **Start bridge** and allow 1.5 seconds for the board to restart. [Windows setup for either route](https://github.com/fantuz/OpenTheremin-Bridge/blob/main/docs/windows-midi-services.md)
+1. [Upload the Arduino sketch](#installation) and close all other serial connections, including the browser USB monitor. Open [OpenTheremin Bridge](https://github.com/fantuz/OpenTheremin-Bridge/releases/latest), select the V4's COM port and choose **Create virtual port — OpenTheremin MIDI** on a supported Windows 11 system. For loopMIDI, start it first, create a port and choose that existing destination in Bridge. Use **Refresh ports** if needed. Click **Start bridge**, wait for **Connected** and allow 1.5 seconds for the board to restart. If a Windows input was already open and stays silent, deselect it, apply, then reselect it while Bridge stays connected. [Windows setup for either route](https://github.com/fantuz/OpenTheremin-Bridge/blob/main/docs/windows-midi-services.md)
 2. Open that virtual input in MIDI-OX with channel messages enabled. Once the firmware is running in PLAY, tap the function button to enter MUTE. At the default channel, expect Note Off `91 nn 00`, All Notes Off `B1 7B 00`, then All Sound Off `B1 78 00`. This works independently of antenna calibration and is sent immediately even if the external sample clock has stopped. Tap again to play.
 3. After calibrating, move one hand at a time. Expect `B1 07 vv` for the loop and `B1 12 vv` for the rod (`vv` is the changing value in hex). If the board has a saved synth setup, use parameter slots 3, 4, 6, 7 and 8 to set channel 2, note lifecycle 0, trigger 127, rod CC18 and loop CC7. The original parameter guide is below.
 4. Release the input in MIDI-OX if necessary. Open MIDI Learn in rekordbox Performance mode, select the virtual port, and learn each as a 7-bit absolute knob/slider. [AlphaTheta MIDI Learn guide](https://cdn.rekordbox.com/files/20241203210623/rekordbox7.0.5_midi_learn_operation_guide_EN.pdf)

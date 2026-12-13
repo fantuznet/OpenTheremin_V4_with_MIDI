@@ -2,6 +2,10 @@
 
 Use this checklist for the `fantuznet/OpenTheremin_V4_with_MIDI` controller releases. [Product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1) established the controller baseline. [PR #11](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/11) merged the calibration, EEPROM and MIDI scheduling follow-up. GaudiLabs and `fantuz/OpenThereminV4` provide hardware references and selected firmware fixes.
 
+## v2.3.0 release scope
+
+[Stable v2.3.0](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) ships both sketch-only HEX files from the [main verification run](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49173415635). Each SHA-256 matches RC1. Both profiles use 31,250 baud. The paired desktop app is [Bridge v0.4.0](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.4.0). The Audio + MIDI build passed a speaker check and a separate USB MIDI capture. Waveform and interrupt checks used simulation. Physical DIN and MCU TX timing remain open.
+
 ## v2.2.0 release scope
 
 [v2.2.0](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.2.0) is the stable muted 31,250-baud USB MIDI controller build. Its sketch is identical to the one in `36233e6`. It pairs with [OpenTheremin Bridge v0.2.1](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.2.1), which retains the forwarding code previously tested with v0.2.0. The release uses the same sketch-only HEX that passed calibration, the settings-save gesture, EEPROM retention after power removal and USB MIDI on a physical V4. The bench also observed legacy migration on an earlier build and confirmed the release image preserved the legacy bytes. [Calibration evidence](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/11#issuecomment-7625152735) · [Settings and USB evidence](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/11#issuecomment-7625333760)
