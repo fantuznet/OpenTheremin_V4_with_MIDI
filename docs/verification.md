@@ -1,6 +1,6 @@
 # Controller verification matrix
 
-This document defines what each build is for, what the automated AVR8js harness can establish, and what still requires an OpenTheremin V4. [Product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1) merged on 11 December 2026; the combined issues #2–#5 follow-up remains draft and this matrix is not a substitute for a physical release test.
+This matrix covers the compiled Uno profiles, their automated checks and the remaining hardware checks. See [Volume control response](volume-response.md) for the CC7 benchmark and trade-offs.
 
 ## Supported build profiles
 
@@ -8,12 +8,13 @@ All profiles target `arduino:avr:uno` on the 16 MHz ATmega328P. Definitions not 
 
 | Profile | Build definitions | Intended transport | Expected consequence |
 |---|---|---|---|
+| Instrument comparison | `OT_CONTROLLER_PROFILE=0` | 31,250 baud with sound and two-byte pressure | Matches the musical defaults proposed in upstream PR #28. Saved settings override the fresh mapping. |
 | Shared bridge-safe controller | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1` | CH340 USB serial and physical MIDI OUT in parallel | Release candidate and normal controller profile. Every emitted message is three bytes, so Channel Pressure is suppressed. |
 | Standards-aware expressive | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=0`, `OT_MUTE_AUDIO=1` | Physical MIDI OUT and/or CH340 USB serial through OpenTheremin Bridge | Restores two-byte Channel Pressure. Do not feed this mixed-length stream to a legacy bridge that blindly groups bytes in threes. |
 | USB 115 diagnostic | `OT_MIDI_BAUD=115200`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1` | CH340 USB serial to a bridge configured for 115200 | Lower serial wire time for USB-only comparison. The physical output is not valid DIN MIDI at this baud. |
 | Audio-enabled regression | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=0` | Shared USB serial / physical MIDI, plus theremin audio | Confirms that restoring the wavetable path still fits the sample window. It is not the controller-product default. |
 
-The firmware has one UART transmit signal. USB serial and the soldered MIDI circuit are electrical listeners on that same signal; they are not independently clocked ports. The default 31,250-baud image is therefore the only profile intended to serve both at once. A host bridge must use the same baud as the firmware. OpenTheremin Bridge supports both conservative three-byte-only and standard variable-length profiles.
+The firmware has one UART transmit signal. USB serial and the soldered MIDI circuit are electrical listeners on that same signal; they are not independently clocked ports. Only the 31,250-baud profiles can serve both at once. A host bridge must use the same baud as the firmware. OpenTheremin Bridge supports both conservative three-byte-only and standard variable-length profiles.
 
 ## Timing and interrupt architecture
 
@@ -57,12 +58,14 @@ npm --prefix tests ci
 npm --prefix tests test
 ```
 
-The verified CI combination is Node.js 20.19, Arduino CLI 1.5.1 and Arduino AVR Boards 1.8.8. The runner builds all four profiles plus the deterministic calibration-logic sketch under `tests/.build/`. Set the `ARDUINO_CLI` environment variable to the full executable path when `arduino-cli` is not on `PATH`. To validate already-built images, run `npm --prefix tests run test:prebuilt -- --build-root <directory>` with profile subdirectories named `default`, `audio`, `usb115` and `native-din`, plus `calibration-logic`.
+The verified CI combination is Node.js 20.19, Arduino CLI 1.5.1 and Arduino AVR Boards 1.8.8. The runner builds all five profiles plus the deterministic calibration-logic sketch under `tests/.build/`. Set the `ARDUINO_CLI` environment variable to the full executable path when `arduino-cli` is not on `PATH`. To validate already-built images, run `npm --prefix tests run test:prebuilt -- --build-root <directory>` with profile subdirectories named `default`, `instrument`, `audio`, `usb115` and `native-din`, plus `calibration-logic`.
 
-Actual automated execution is:
+CI builds and tests the instrument profile for comparison. The two download images remain the muted controller and the audio-enabled controller.
 
 | Profile / harness | Cases run by `tests/run-verification.cjs` |
 |---|---|
+| Instrument | Fresh and saved sweeps, musical defaults, pressure, pitch bend, controller override, CRC fallback, register and timbre changes and Mute. |
+| Muted controller, audio controller and instrument | [CC7 latency, holds and quiet attacks](volume-response.md), single-unit movement on the muted build, endpoints and panic. |
 | Shared 31,250, muted, three-byte | Full boot-record selection and rejection suite for controller settings and calibration; legacy erasure/migration; channel-change selector boundary; stationary loop/rod reassignment; 16 fresh plus 16 saved interrupt phases; and a greater-than-one-second default scheduler stress. |
 | Variable-length 31,250 | Saved expressive baseline, stationary Channel Pressure enable/release, and 32 unique greater-than-one-second expressive stress phases covering atomic rod pairs, lifecycle ordering, deliberate coalescing, controller age, scheduler slip and the paired-rod legato-deferral path. |
 | USB-only 115,200 | Fresh-default baseline, three-byte framing, UART configuration, mute and interrupt timing. |
@@ -76,7 +79,7 @@ Use the command documented in [the firmware review](firmware-review.md#build-and
 
 ## EEPROM coverage and residual limits
 
-Controller settings use two 25-byte v2 records at EEPROM addresses 32 and 64. Validation covers magic, version, payload length, sequence selection, semantic ranges and CRC-16/CCITT. A save invalidates the target, writes its body, commits magic last and verifies the readback. A torn or corrupt new generation should fall back to the previous valid slot; if neither slot is valid, the complete controller default set is used. Legacy MIDI settings at 12–31 are erased instead of migrated.
+Controller settings use two 25-byte v2 records at EEPROM addresses 32 and 64. Validation covers magic, version, payload length, sequence selection, semantic ranges and CRC-16/CCITT. A save invalidates the target, writes its body, commits magic last and verifies the readback. A torn or corrupt new generation should fall back to the previous valid slot; if neither slot is valid, the selected profile’s defaults apply. Legacy MIDI settings at 12–31 are erased instead of migrated.
 
 The boot-state matrix covers corrupt and torn controller-settings records, but it does not inject a failed EEPROM cell write during `save_parameters()` or automatically observe the red-only `CAL_UI_SETTINGS_SAVE_FAILED` indication. That path is source-reviewed and remains a physical/residual release gate; do not report it as fault-injection coverage.
 
