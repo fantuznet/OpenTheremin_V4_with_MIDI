@@ -8,7 +8,7 @@ button,a,input{touch-action:manipulation}
 svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2;width:19px;height:19px}
 nav,nav div,nav a,header,.primary,.tools,.actions,.meter div,.meter label,.handoff,.downloads a,.scale{display:flex;align-items:center;justify-content:space-between;gap:14px}
 nav{min-height:68px;border-bottom:1px solid var(--edge)}
-nav div{gap:clamp(12px,3vw,28px)}
+nav div{gap:clamp(12px,3vw,28px);flex-wrap:wrap;justify-content:flex-end}
 nav div a{white-space:nowrap;min-height:36px}
 nav a,.primary,.downloads a{text-decoration:none;color:var(--dim);font-size:14px}
 .brand{font-weight:650;color:var(--ink);font-size:17px;gap:10px;letter-spacing:-.03em}
@@ -103,9 +103,11 @@ footer{padding:24px 0 48px}
  header,.handoff{flex-wrap:wrap;gap:16px}.keys{height:80px}
  .scale span:first-child{left:4%}.scale span:last-child{left:96%}
 }
+@media(max-width:710px){
+ .brand{font-size:0;gap:0}.brand svg{width:29px}
+}
 @media(max-width:580px){
  body{width:94%}nav{min-height:55px}nav div{gap:13px}nav a{font-size:13px}
- .brand{font-size:0;gap:0}.brand svg{width:29px}
  header{padding:22px 4px 17px;gap:12px}header p{font-size:15px}
  .primary{padding:12px 14px}.rack{padding:9px}.keys{margin:7px 5px 8px;height:74px}
  .keys button{font-size:12px}.glass .tools{padding:12px}.vertical,.horizontal{font-size:10px}
@@ -117,6 +119,8 @@ footer{padding:24px 0 48px}
  .scale{font-size:10px}.handoff{padding:16px}.downloads a{font-size:14px}
  .downloads a span{max-width:46%}.lamp{margin-right:6px}
 }
-@media(max-width:405px){
- nav div{display:grid;grid-template-columns:auto auto;gap:0 22px}
+@media(max-width:500px){
+ nav{gap:8px}
+ nav div{gap:0 10px;justify-content:center}
+ nav div a:nth-child(-n+2){flex-basis:40%;justify-content:center}
 }
