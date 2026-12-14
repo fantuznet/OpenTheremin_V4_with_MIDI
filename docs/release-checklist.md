@@ -2,6 +2,10 @@
 
 Use this checklist for the `fantuznet/OpenTheremin_V4_with_MIDI` controller releases. [Product PR #1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/1) established the controller baseline. [PR #11](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/11) merged the calibration, EEPROM and MIDI scheduling follow-up. GaudiLabs and `fantuz/OpenThereminV4` provide hardware references and selected firmware fixes.
 
+## v2.3.1 release scope
+
+[Stable v2.3.1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.1) uses the two controller images and SHA256SUMS from [main CI](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49209747455). Both files match the [physical V4 test images](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/20#issuecomment-7687113954). Direct USB serial checks covered CC7, CC18, zero and recovery. The pre-test and post-test EEPROM snapshots matched byte for byte. The audio build showed longer gaps between some CC7 updates during movement. [Issue #17](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/17) tracks adaptive filtering separately. The controller checks did not measure analog audio quality, wire timing, physical DIN or end-to-end latency.
+
 ## v2.3.0 release scope
 
 [Stable v2.3.0](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) ships both sketch-only HEX files from the [main verification run](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49173415635). Each SHA-256 matches RC1. Both profiles use 31,250 baud. For current installations, pair the firmware with [OpenTheremin Bridge v0.5.1](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.5.1). See the [Windows USB reconnection tests](https://github.com/fantuz/OpenTheremin-Bridge/blob/v0.5.1/docs/windows-midi-services.md#usb-recovery-comparison). The Audio + MIDI build passed a speaker check and a separate USB MIDI capture. Waveform and interrupt checks used simulation. Physical DIN and MCU TX timing remain open.
