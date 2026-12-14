@@ -40,6 +40,7 @@ for (let index = 2; index < process.argv.length; index++) {
 
 const buildProfiles = Object.freeze([
   Object.freeze({name: 'default', flags: []}),
+  Object.freeze({name: 'instrument', flags: ['-DOT_CONTROLLER_PROFILE=0']}),
   Object.freeze({name: 'audio', flags: ['-DOT_MUTE_AUDIO=0']}),
   Object.freeze({name: 'usb115', flags: ['-DOT_MIDI_BAUD=115200UL']}),
   Object.freeze({name: 'native-din', flags: ['-DOT_MIDI_THREE_BYTE_ONLY=0']}),
@@ -137,6 +138,21 @@ runCommand(process.execPath, [calibrationStoreHarnessPath, hexPathFor(buildProfi
   'calibration store: interrupted-write and retry tests');
 runCommand(process.execPath, [calibrationTimeoutHarnessPath, hexPathFor(buildProfiles[0])],
   'calibration: missing reference-clock timeout and rollback');
+
+verify('instrument', 31250, ['--instrument', '--sweep'],
+  'instrument: fresh and saved synth settings across 16 phases');
+verify('instrument', 31250, ['--instrument', '--audio-play'],
+  'instrument: register changes, pitch bend, timbres and mute');
+verify('instrument', 31250, ['--instrument', '--saved-controller'],
+  'instrument: saved CC-only settings override note defaults');
+verify('instrument', 31250, ['--instrument', '--corrupt'],
+  'instrument: CRC-corrupt settings fall back to instrument defaults');
+verify('instrument', 31250, ['--instrument', '--both-invalid'],
+  'instrument: two invalid records fall back to instrument defaults');
+
+verify('default', 31250, ['--volume-response'], 'controller: volume steps and steady holds');
+verify('audio', 31250, ['--volume-response', '--audio-enabled'], 'audio: volume steps and steady holds');
+verify('instrument', 31250, ['--volume-response', '--instrument'], 'instrument: volume and quiet attacks');
 
 const defaultCases = Object.freeze([
   Object.freeze({label: 'fresh defaults', options: []}),

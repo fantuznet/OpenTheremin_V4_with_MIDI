@@ -1,7 +1,9 @@
-// Compile the Uno sketch with the transport and default controller settings under test.
+// Compile the Uno sketch with the boot profile and transport under test.
 // From the repo root, install the pinned test dependency and run (Node.js 20.19+):
 //   npm --prefix tests ci
-//   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250
+//   node tests/check-midi.cjs path/to/instrument/Open_Theremin_V4.ino.hex 31250 --instrument
+//   node tests/check-midi.cjs path/to/instrument/Open_Theremin_V4.ino.hex 31250 --instrument --saved-controller
+//   node tests/check-midi.cjs path/to/controller/Open_Theremin_V4.ino.hex 31250
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --saved
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --corrupt
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --legacy
@@ -15,14 +17,15 @@
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --rod-reassign
 //   node tests/check-midi.cjs path/to/Open_Theremin_V4.ino.hex 31250 --variable-length --aftertouch-toggle
 //   node tests/check-midi.cjs path/to/audio/Open_Theremin_V4.ino.hex 31250 --audio-enabled --audio-play
-//   node tests/check-midi.cjs path/to/default/Open_Theremin_V4.ino.hex 31250 --stress-default
+//   node tests/check-midi.cjs path/to/controller/Open_Theremin_V4.ino.hex 31250 --stress-default
 //   node tests/check-midi.cjs path/to/native-din/Open_Theremin_V4.ino.hex 31250 --saved --variable-length --stress-expressive
-// A single run accepts nominal baud 31250, 57600, or 115200. Bridge-safe
-// three-byte framing and muted audio are the defaults. The sweep compares 16
+// The unmodified sketch uses --instrument (audio and variable-length MIDI).
+// With no flags the harness expects the opt-in controller. The sweep compares 16
 // oscillator and button phases with fresh and saved synth settings.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const avr = require('avr8js');
+const volumeTest = require('./volume-response.cjs');
 
 const cpuHz = 16000000;
 const cyclesPerMs = cpuHz / 1000;
@@ -48,6 +51,9 @@ const schedulerWindowCycles = midiSchedulerTicks * samplePeriod;
 const stressDurationMs = 1120;
 
 const scenarios = Object.freeze({
+  volume: Object.freeze({
+    durationMs: volumeTest.muteMs + 50, mute: true, muteMs: volumeTest.muteMs, events: [],
+  }),
   baseline: Object.freeze({durationMs: 126, mute: true, events: []}),
   audio: Object.freeze({
     durationMs: 960,
@@ -203,6 +209,16 @@ function calibrationPayloadFromRecord(memory, address) {
     volumePeriod: record.readUInt32LE(16),
   };
 }
+
+const instrumentSettings = Object.freeze({
+  registerValue: 2, wavetable: 0, channel: 1, bendRange: 48, trigger: 0,
+  aftertouch: 1, legato: 1, pitchBend: 1,
+  loopCc: 7, rodCc: 255, rodCcLow: 255, rodScale: 128,
+});
+
+const controllerSettings = Object.freeze({
+  ...instrumentSettings, trigger: 127, aftertouch: 0, legato: 0, pitchBend: 0, rodCc: 18,
+});
 
 const savedSettings = Object.freeze({
   registerValue: 2, wavetable: 0, channel: 2, bendRange: 2, trigger: 10,
@@ -812,6 +828,8 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
   const serial = new avr.AVRUSART(cpu, avr.usart0Config, cpuHz);
   const adc = new avr.AVRADC(cpu, avr.adcConfig);
   adc.channelValues.fill(adcVoltage(512));
+  const volumeRun = scenarioName === 'volume';
+  if (volumeRun) adc.channelValues[7] = adcVoltage(64);
 
   // Calibration and controller settings use independent EEPROM records. Most
   // controller tests boot from a valid 700 Hz record; the explicit legacy
@@ -892,6 +910,9 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
   if (profile === 'saved') {
     eeprom.memory.set(makeSettingsRecord(savedSettings, 7), settingsSlotA);
     expectedSettings = savedSettings;
+  } else if (profile === 'saved-controller') {
+    eeprom.memory.set(makeSettingsRecord(controllerSettings, 7), settingsSlotA);
+    expectedSettings = controllerSettings;
   } else if (profile === 'corrupt') {
     const corrupt = makeSettingsRecord(savedSettings, 7);
     corrupt[23] ^= 1;
@@ -941,6 +962,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
     eeprom.memory.set([2, 0, 2, 2, 2, 10, 1, 1, 1, 11, 16, 48], 16);
     calibration.setUint32(28, 128, true);
   }
+  const settingsBefore = eeprom.memory.slice(settingsSlotA, calibrationSlotA);
   new avr.AVREEPROM(cpu, eeprom);
   const bytes = [];
   const audioBytes = [];
@@ -967,6 +989,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
   const stressPlan = scenario.stress ? makeStressPlan(phase) : null;
   let pitchHalfPeriod = stressPlan ? stressPlan.approach.pitchHalfPeriod : 0;
   let volumeHalfPeriod = stressPlan ? stressPlan.approach.volumeHalfPeriod : 0;
+  const periodEvents = volumeRun ? volumeTest.makeVolumePlan(cyclesPerMs) : stressPlan?.periodEvents;
   let periodEventIndex = 0;
   // A real legacy migration transaction takes roughly 75 ms on the AVR
   // EEPROM. Keep the performance stimulus relative to completed startup so
@@ -1002,9 +1025,9 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
       const event = stimulusEvents[stimulusIndex++];
       adc.channelValues[event.channel] = adcVoltage(event.raw);
     }
-    while (stressPlan && periodEventIndex < stressPlan.periodEvents.length
-        && cpu.cycles >= stressPlan.periodEvents[periodEventIndex].cycle) {
-      const event = stressPlan.periodEvents[periodEventIndex++];
+    while (periodEvents && periodEventIndex < periodEvents.length
+        && cpu.cycles >= periodEvents[periodEventIndex].cycle) {
+      const event = periodEvents[periodEventIndex++];
       pitchHalfPeriod = event.pitchHalfPeriod;
       volumeHalfPeriod = event.volumeHalfPeriod;
     }
@@ -1027,7 +1050,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
       }
       // Step from 20,800 to 19,164 Timer1 cycles and settle near A4 at center trim.
       nextPitch += audioTest ? (cpu.cycles < 100 * cyclesPerMs ? 10400 : 9582)
-        : stressPlan ? pitchHalfPeriod
+        : periodEvents ? pitchHalfPeriod
         : (cpu.cycles < 40 * cyclesPerMs ? 9000 : 6800);
     }
     // Finish the final pulse, then hold PD2 low before Mute.
@@ -1036,7 +1059,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
       portD.setPin(2, volume);
       nextVolume += audioTest
         ? (cpu.cycles < 165 * cyclesPerMs ? 6000 : cpu.cycles < 220 * cyclesPerMs ? 8400 : 11300)
-        : stressPlan ? volumeHalfPeriod
+        : periodEvents ? volumeHalfPeriod
         : (cpu.cycles < 40 * cyclesPerMs ? 7500 : 9800);
     }
     const press = stressPlan
@@ -1123,6 +1146,8 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
       && !calibrationRecordIsValid(eeprom.memory, calibrationSlotB),
     'Rejected calibration records must not be silently repaired from invalid legacy data');
   }
+  assert.deepEqual(eeprom.memory.slice(settingsSlotA, calibrationSlotA), settingsBefore,
+    'Boot and play must leave both settings slots unchanged, even during fallback');
   if (profile === 'legacy') {
     assert(eeprom.memory.slice(12, 32).every(value => value === 0xff),
       'Legacy MIDI settings must be physically erased');
@@ -1145,17 +1170,36 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
   const messages = decodeMessages(bytes);
   const playing = messages.filter(message => message.cycle < muteCycle);
   const statuses = [...new Set(playing.map(message => message.status))].sort((a, b) => a - b);
-  const saved = expectedSettings !== null;
-  const channel = saved ? expectedSettings.channel : 1;
-  const pressureEnabled = saved && expectedSettings.aftertouch === 1 && !threeByteOnly;
+  const settings = expectedSettings ?? compiledDefaults;
+  const channel = settings.channel;
+  const notesEnabled = settings.trigger < 127;
+  const pressureEnabled = settings.aftertouch === 1 && !threeByteOnly;
   let stressMetrics = null;
   if (scenarioName === 'baseline') {
-    assert.deepEqual(statuses, saved
+    assert.deepEqual(statuses, notesEnabled
       ? [0x90 | channel, 0xb0 | channel, ...(pressureEnabled ? [0xd0 | channel] : []), 0xe0 | channel]
       : [0xb1]);
   }
-  if (saved && scenarioName !== 'channelChange') {
+  if (notesEnabled && scenarioName !== 'channelChange') {
     assert(playing.some(m => m.status === (0x90 | channel) && m.data[1] > 0), 'Expected a synth note on');
+  }
+  if (settings === instrumentSettings) {
+    const note = playing.find(m => m.status === 0x91 && m.data[1] > 0);
+    assert.equal(note.data[1], 63, 'Zero trigger should yield fixed velocity 63');
+    assert(playing.some(m => m.status === 0xd1 && m.data[0] > 0),
+      'The volume sweep must produce nonzero Channel Pressure');
+    const bends = playing.filter(m => m.status === 0xe1);
+    const bendValue = m => m.data[0] | (m.data[1] << 7);
+    assert(new Set(bends.map(bendValue)).size > 1, 'Pitch bend must track the rod');
+    const lifecycle = assertLifecycleOrdering(messages, channel, cpuHz * 10 / nominalBaud);
+    assert.equal(lifecycle.panicCount, 1, 'Mute must silence the instrument once');
+    if (audioTest) {
+      // One octave is 2048 bend units in the original ±48-semitone range.
+      const [center, low, high, restored] = [280, 345, 405, 465].map(ms =>
+        bendValue(bends.findLast(m => m.cycle < ms * cyclesPerMs)));
+      assert(Math.abs(low - center + 2048) < 100 && Math.abs(high - center - 2048) < 100
+        && Math.abs(restored - center) < 100, 'Pitch bend must follow the register changes');
+    }
   }
   const ccValues = new Map();
   for (const {data: [cc, value]} of playing.filter(message => message.status >> 4 === 11)) {
@@ -1164,15 +1208,15 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
     ccValues.get(cc).add(value);
   }
   const controls = [...ccValues.keys()].sort((a, b) => a - b);
-  let expectedControls = saved
-    ? [expectedSettings.loopCc, expectedSettings.rodCc, expectedSettings.rodCcLow]
-        .filter(value => value < 128).sort((a, b) => a - b)
-    : [7, 18];
+  let expectedControls = [settings.loopCc, settings.rodCc, settings.rodCcLow]
+    .filter(value => value < 128).sort((a, b) => a - b);
   if (scenarioName === 'loopReassign') expectedControls = [1, 7, 18];
   if (scenarioName === 'rodReassign') expectedControls = [7, 16, 18, 48];
   assert.deepEqual(controls, expectedControls);
-  if (scenarioName === 'baseline') {
-    for (const values of ccValues.values()) assert(values.size > 1, 'Expected a changing controller');
+  if (scenarioName === 'baseline' || audioTest) {
+    if (!audioTest) {
+      for (const values of ccValues.values()) assert(values.size > 1, 'Expected a changing controller');
+    }
     const muted = messages.filter(message => message.cycle >= muteCycle);
     // Previously queued performance bytes may finish after the button edge.
     // The final three messages must silence the current note and channel.
@@ -1180,19 +1224,18 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
     assert.equal(shutdown.length, 3, 'Missing mute sequence');
     const lastNoteOn = messages.slice(0, -3).reverse()
       .find(m => m.status === (0x90 | channel) && m.data[1] > 0);
-    const expectedNote = saved ? lastNoteOn.data[0] : 0;
+    const expectedNote = notesEnabled ? lastNoteOn.data[0] : 0;
     assert.deepEqual(shutdown.map(messageBytes), [
       [0x90 | channel, expectedNote, 0],
       [0xb0 | channel, 123, 0], [0xb0 | channel, 120, 0],
     ]);
-    if (!phase && !saved && profile !== 'legacy') assert.equal(muted.length, 3);
-  } else if (audioTest) {
-    assert(!audioMuted && !saved && nominalBaud === 31250, 'Use the fresh audio-enabled build');
-    assert.deepEqual(messages.slice(-3).map(messageBytes),
-      [[0x91, 0, 0], [0xb1, 123, 0], [0xb1, 120, 0]], 'MIDI panic with no volume edges');
-    checkAudio(audioBytes, muteCycle, sourceStopCycle);
+    if (audioTest) {
+      assert(!audioMuted && profile === 'fresh' && nominalBaud === 31250,
+        'Use the fresh audio-enabled build');
+      checkAudio(audioBytes, muteCycle, sourceStopCycle);
+    } else if (!phase && !notesEnabled && profile !== 'legacy') assert.equal(muted.length, 3);
   } else if (scenarioName === 'channelChange') {
-    assert(saved, 'Channel-change regression requires saved note settings');
+    assert(expectedSettings && notesEnabled, 'Channel-change regression requires saved note settings');
     const oldChannel = expectedSettings.channel;
     const newChannel = 5;
     const changeCycle = 236 * cyclesPerMs;
@@ -1296,6 +1339,9 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
     enabledEdges, completedSamples,
     minVectorToReturn, maxVectorToReturn, maxEdgeToVector, maxEdgeToReturn, overlaps,
     stressMetrics,
+    volumeMetrics: volumeRun
+      ? volumeTest.analyzeVolume(messages, cyclesPerMs, settings === instrumentSettings, audioMuted)
+      : undefined,
     phaseSignature: stressPlan ? stressPlan.phaseSignature : undefined,
   };
 }
@@ -1303,7 +1349,7 @@ function run(flash, nominalBaud, phase, profile, threeByteOnly, audioMuted,
 const [, , path, baudArg, ...args] = process.argv;
 const nominalBaud = Number(baudArg);
 const profileNames = [
-  '--saved', '--corrupt', '--bad-pair', '--bad-magic', '--bad-version',
+  '--saved', '--saved-controller', '--corrupt', '--bad-pair', '--bad-magic', '--bad-version',
   '--bad-size', '--both-invalid', '--torn', '--dual', '--wrap', '--tie', '--legacy',
 ];
 const calibrationProfileNames = new Map([
@@ -1322,6 +1368,7 @@ const calibrationProfileNames = new Map([
 ]);
 const scenarioNames = new Map([
   ['--audio-play', 'audio'],
+  ['--volume-response', 'volume'],
   ['--channel-change', 'channelChange'],
   ['--loop-reassign', 'loopReassign'],
   ['--rod-reassign', 'rodReassign'],
@@ -1329,7 +1376,7 @@ const scenarioNames = new Map([
 ]);
 const stressOptionNames = new Set(['--stress-default', '--stress-expressive']);
 const validOptions = new Set([
-  '--sweep', '--variable-length', '--audio-enabled', ...stressOptionNames,
+  '--sweep', '--instrument', '--variable-length', '--audio-enabled', ...stressOptionNames,
   ...profileNames, ...calibrationProfileNames.keys(), ...scenarioNames.keys(),
 ]);
 const profileOptions = args.filter(value => profileNames.includes(value));
@@ -1346,18 +1393,21 @@ assert(path && [31250, 57600, 115200].includes(nominalBaud)
     && stressOptions.length <= 1
     && !(scenarioOptions.length && stressOptions.length),
   'Usage: node tests/check-midi.cjs <Uno .hex> <31250|57600|115200> '
-    + '[--saved|--corrupt|--bad-pair|--bad-magic|--bad-version|--bad-size|'
+    + '[--instrument] [--saved|--saved-controller|--corrupt|--bad-pair|--bad-magic|--bad-version|--bad-size|'
     + '--both-invalid|--torn|--dual|--wrap|--tie|--legacy] '
     + '[--cal-valid|--cal-bad-crc|--cal-bad-magic|--cal-bad-version|--cal-bad-size|'
     + '--cal-bad-semantic|--cal-torn|--cal-dual|--cal-wrap|--cal-tie|--cal-legacy|'
     + '--cal-invalid-legacy] '
     + '[--channel-change|--loop-reassign|--rod-reassign|--aftertouch-toggle] '
-    + '[--variable-length] [--audio-enabled] [--audio-play] [--sweep] '
+    + '[--variable-length] [--audio-enabled] [--audio-play|--volume-response] [--sweep] '
     + '[--stress-default|--stress-expressive]');
 const flash = loadUnoFlash(path);
-const threeByteOnly = !options.has('--variable-length');
-const audioMuted = !options.has('--audio-enabled');
+const compiledDefaults = options.has('--instrument') ? instrumentSettings : controllerSettings;
+const threeByteOnly = !options.has('--instrument') && !options.has('--variable-length');
+const audioMuted = !options.has('--instrument') && !options.has('--audio-enabled');
 const scenarioName = scenarioOptions.length ? scenarioNames.get(scenarioOptions[0]) : 'baseline';
+assert(!options.has('--instrument') || (!stressOptions.length && ['baseline', 'audio', 'volume'].includes(scenarioName)),
+  'Use the instrument with the baseline, phase sweep, volume or audio playback scenario');
 const calibrationProfile = calibrationProfileOptions.length
   ? calibrationProfileNames.get(calibrationProfileOptions[0]) : 'valid-default';
 
@@ -1369,7 +1419,14 @@ function assertTiming(trace) {
       + trace.profile + ' phase ' + trace.phase + ' took ' + trace.maxEdgeToReturn + ' cycles');
 }
 
-if (stressOptions.length) {
+if (scenarioName === 'volume') {
+  assert(nominalBaud === 31250 && !profileOptions.length && !calibrationProfileOptions.length
+    && !options.has('--sweep'), 'The volume test uses fresh settings and its own phases at 31,250 baud');
+  const traces = Array.from({length: 4}, (_, phase) =>
+    run(flash, nominalBaud, phase, 'fresh', threeByteOnly, audioMuted, 'volume'));
+  traces.forEach(assertTiming);
+  volumeTest.checkVolumeRuns(traces, audioMuted);
+} else if (stressOptions.length) {
   const expressive = options.has('--stress-expressive');
   assert.equal(nominalBaud, 31250, 'Scheduler stress is defined at DIN MIDI baud');
   assert(audioMuted || !expressive, 'Expressive stress requires the native DIN build');
