@@ -1,14 +1,25 @@
 # OpenTheremin V4 MIDI controller firmware
 
-[![Firmware verification](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/firmware-verification.yml/badge.svg?branch=main)](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/firmware-verification.yml)
-[![Firmware release](https://img.shields.io/github/v/release/fantuznet/OpenTheremin_V4_with_MIDI?label=firmware)](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/latest)
-[![Arduino Uno](https://img.shields.io/badge/Arduino-Uno-00878F?logo=arduino&logoColor=white)](#installation)
-[![OpenTheremin Bridge](https://img.shields.io/github/v/release/fantuz/OpenTheremin-Bridge?label=OpenTheremin%20Bridge)](https://github.com/fantuz/OpenTheremin-Bridge/releases/latest)
-[![License GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
-
-[Play the V4 and check USB](https://fantuznet.github.io/OpenTheremin_V4_with_MIDI/) · [Phone instrument and pairing](https://fantuz.github.io/OpenTheremin-Bridge/)
+<!-- project-badges:start -->
+<p align="center">
+  <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/firmware-verification.yml"><img src="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/firmware-verification.yml/badge.svg?branch=main" alt="Firmware verification on main" height="20"></a>
+  <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/controller-site.yml"><img src="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/workflows/controller-site.yml/badge.svg?branch=main" alt="Controller site on main" height="20"></a>
+  <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/latest"><img src="https://img.shields.io/github/v/release/fantuznet/OpenTheremin_V4_with_MIDI?label=firmware" alt="Latest firmware release" height="20"></a>
+  <br>
+  <a href="#installation"><img src="https://img.shields.io/badge/Arduino-Uno-00878F?logo=arduino&amp;logoColor=white" alt="Arduino Uno installation" height="20"></a>
+  <a href="https://github.com/fantuz/OpenTheremin-Bridge/releases/latest"><img src="https://img.shields.io/github/v/release/fantuz/OpenTheremin-Bridge?label=OpenTheremin%20Bridge" alt="OpenTheremin Bridge release" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3 licence" height="20"></a>
+  <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues"><img src="https://img.shields.io/github/issues/fantuznet/OpenTheremin_V4_with_MIDI" alt="Open issues" height="20"></a>
+</p>
+<!-- project-badges:end -->
 
 Use an OpenTheremin V4 as a hands-free MIDI controller for rekordbox or another MIDI app. The Arduino firmware reads the two antennas and sends MIDI over the instrument's USB serial connection at **31,250 baud**. The default controller profile mutes the built-in audio and maps both antennas to MIDI Control Change messages.
+
+<p align="center">
+  <a href="https://fantuznet.github.io/OpenTheremin_V4_with_MIDI/"><img src="docs/images/controller.png" alt="OpenTheremin V4 touch demo playing B4 with channel 2 pitch (CC18) at 81 and volume (CC7) at 90" width="900"></a>
+  <br>
+  <sub><a href="https://fantuznet.github.io/OpenTheremin_V4_with_MIDI/">Play the V4 and check USB</a> · Simulated pitch and volume on MIDI channel 2 · <a href="https://fantuz.github.io/OpenTheremin-Bridge/">Phone instrument and pairing</a></sub>
+</p>
 
 [OpenTheremin Bridge](https://github.com/fantuz/OpenTheremin-Bridge) is the companion desktop app and CLI. It reads this firmware's USB serial stream and forwards the MIDI messages to an output your music software can use.
 
