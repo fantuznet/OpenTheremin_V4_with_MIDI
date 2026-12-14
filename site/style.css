@@ -8,7 +8,8 @@ button,a,input{touch-action:manipulation}
 svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2;width:19px;height:19px}
 nav,nav div,nav a,header,.primary,.tools,.actions,.meter div,.meter label,.handoff,.downloads a,.scale{display:flex;align-items:center;justify-content:space-between;gap:14px}
 nav{min-height:68px;border-bottom:1px solid var(--edge)}
-nav div{gap:28px}
+nav div{gap:clamp(12px,3vw,28px)}
+nav div a{white-space:nowrap;min-height:36px}
 nav a,.primary,.downloads a{text-decoration:none;color:var(--dim);font-size:14px}
 .brand{font-weight:650;color:var(--ink);font-size:17px;gap:10px;letter-spacing:-.03em}
 .brand svg{color:var(--orange);width:34px;height:34px;stroke-width:2.8}
@@ -115,4 +116,7 @@ footer{padding:24px 0 48px}
  .modes{grid-template-columns:1fr}.chapter{padding:32px 3px}
  .scale{font-size:10px}.handoff{padding:16px}.downloads a{font-size:14px}
  .downloads a span{max-width:46%}.lamp{margin-right:6px}
+}
+@media(max-width:405px){
+ nav div{display:grid;grid-template-columns:auto auto;gap:0 22px}
 }
