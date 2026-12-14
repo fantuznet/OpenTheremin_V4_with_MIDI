@@ -4,7 +4,7 @@ Use this checklist for the `fantuznet/OpenTheremin_V4_with_MIDI` controller rele
 
 ## v2.3.0 release scope
 
-[Stable v2.3.0](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) ships both sketch-only HEX files from the [main verification run](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49173415635). Each SHA-256 matches RC1. Both profiles use 31,250 baud. The paired desktop app is [Bridge v0.4.0](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.4.0). The Audio + MIDI build passed a speaker check and a separate USB MIDI capture. Waveform and interrupt checks used simulation. Physical DIN and MCU TX timing remain open.
+[Stable v2.3.0](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) ships both sketch-only HEX files from the [main verification run](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/actions/runs/49173415635). Each SHA-256 matches RC1. Both profiles use 31,250 baud. For current installations, pair the firmware with [OpenTheremin Bridge v0.5.1](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.5.1). See the [Windows USB reconnection tests](https://github.com/fantuz/OpenTheremin-Bridge/blob/v0.5.1/docs/windows-midi-services.md#usb-recovery-comparison). The Audio + MIDI build passed a speaker check and a separate USB MIDI capture. Waveform and interrupt checks used simulation. Physical DIN and MCU TX timing remain open.
 
 ## v2.2.0 release scope
 
