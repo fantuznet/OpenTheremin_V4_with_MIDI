@@ -20,7 +20,7 @@
       <h1>OpenTheremin <span>V4</span></h1>
       <p>Play the controller here or connect a V4 to check both antennas.</p>
     </div>
-    <a class="primary" href="#downloads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Get firmware <b>v2.3.0</b></a>
+    <a class="primary" href="#downloads"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Get firmware <b>v2.3.1</b></a>
   </header>
   <section id="instrument" aria-label="Interactive controller">
     <div class="rack">
@@ -69,8 +69,8 @@
     <h2>Set up your controller</h2>
     <p>Use a USB data cable. Connect only one app to the serial port at a time.</p>
     <ol class="steps">
-      <li><h3>Upload the sketch</h3><p>Record your current MIDI settings first. The first upgrade clears legacy MIDI settings and preserves valid antenna calibration.</p>
-        <p>Extract the <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.0.zip">source ZIP</a>. Keep the sketch folder intact. In Arduino IDE, open <code>Software/Open_Theremin_V4/Open_Theremin_V4.ino</code>.</p>
+      <li><h3>Upload the sketch</h3><p>Valid v2.3.0 settings and calibration carry over. If upgrading older firmware, record your settings first because legacy MIDI settings can reset.</p>
+        <p>Extract the <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.1.zip">source ZIP</a>. Keep the sketch folder intact. In Arduino IDE, open <code>Software/Open_Theremin_V4/Open_Theremin_V4.ino</code>.</p>
         <p>Select <strong>Arduino AVR Boards → Arduino Uno</strong> and the V4’s side USB port. For Eurorack, temporarily disconnect the rear ribbon cable. For onboard sound, set <code>OT_MUTE_AUDIO</code> to <code>0</code> in <code>build.h</code>. Close serial apps, then verify and upload.</p></li>
       <li><h3>Check the antennas</h3>
         <p>In a browser with Web Serial, close the desktop Bridge and Serial Monitor. Choose <a href="#connect">Connect USB</a> above and select the V4’s CH340. Opening the port can reset the board. Wait for blue Play.</p>
@@ -94,14 +94,14 @@
   </section>
   <section class="chapter" id="downloads">
     <h2>Downloads</h2>
-    <p>OpenTheremin V4 · v2.3.0 · Arduino Uno, 16 MHz · 31,250 baud</p>
+    <p>OpenTheremin V4 · v2.3.1 · Arduino Uno, 16 MHz · 31,250 baud</p>
     <p>Choose one sketch for the existing Uno bootloader. MIDI only is the default. Audio + MIDI also plays through the left channel of the Audio jack. Both preserve valid settings and calibration.</p>
     <div class="downloads">
-      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.0.zip"><strong>Arduino IDE source</strong><span>ZIP ↓</span></a>
-      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-midi-only-31250.hex"><strong>MIDI only · HEX</strong><span>Muted controller ↓</span></a>
-      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-audio-midi-31250.hex"><strong>Audio + MIDI · HEX</strong><span>Onboard sound ↓</span></a>
-      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/SHA256SUMS"><strong>Verify both HEX files</strong><span>SHA-256 ↓</span></a>
-      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0"><strong>Firmware release notes</strong><span>GitHub ↗</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/archive/refs/tags/v2.3.1.zip"><strong>Arduino IDE source</strong><span>ZIP ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/OpenThereminV4-midi-only-31250.hex"><strong>MIDI only · HEX</strong><span>Muted controller ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/OpenThereminV4-audio-midi-31250.hex"><strong>Audio + MIDI · HEX</strong><span>Onboard sound ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/SHA256SUMS"><strong>Verify both HEX files</strong><span>SHA-256 ↓</span></a>
+      <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.1"><strong>Firmware release notes</strong><span>GitHub ↗</span></a>
       <a href="https://github.com/fantuz/OpenTheremin-Bridge/releases/latest"><strong>Desktop Bridge</strong><span>Windows, macOS &amp; Linux ↗</span></a>
     </div>
     <p>The desktop USB route has been tested with a physical V4. Direct Web Serial on this page still needs hardware confirmation, as do <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/6">DIN output</a> and <a href="https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/12">MCU TX timing</a>.</p>

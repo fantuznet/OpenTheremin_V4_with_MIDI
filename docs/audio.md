@@ -4,11 +4,11 @@ The MIDI controller build is silent by default. The V4 can also synthesize sound
 
 ## Enable the onboard synthesizer
 
-For v2.3.0, download the [Audio + MIDI HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-audio-midi-31250.hex) and the [checksums](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/SHA256SUMS). To return to a silent controller, flash the [MIDI-only HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.0/OpenThereminV4-midi-only-31250.hex). Both use the same settings and calibration.
+For v2.3.1, download the [Audio + MIDI HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/OpenThereminV4-audio-midi-31250.hex) and the [checksums](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/SHA256SUMS). To return to a silent controller, flash the [MIDI-only HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/download/v2.3.1/OpenThereminV4-midi-only-31250.hex). Both use the same settings and calibration.
 
 ### Building from source
 
-Keep a copy of the [muted firmware and checksum](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.0) and record your current settings before changing firmware. Follow the [Uno installation steps](../README.md#installation). In [build.h](../Software/Open_Theremin_V4/build.h), set `OT_MUTE_AUDIO` to `0` and rebuild. Leave the MIDI settings alone. For an isolated build from the repository root, use the following command.
+Keep a copy of the [muted firmware and checksum](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.1) and record your current settings before changing firmware. Follow the [Uno installation steps](../README.md#installation). In [build.h](../Software/Open_Theremin_V4/build.h), set `OT_MUTE_AUDIO` to `0` and rebuild. Leave the MIDI settings alone. For an isolated build from the repository root, use the following command.
 
 ```sh
 arduino-cli compile --fqbn arduino:avr:uno --build-property compiler.cpp.extra_flags=-DOT_MUTE_AUDIO=0 --output-dir build/audio Software/Open_Theremin_V4
