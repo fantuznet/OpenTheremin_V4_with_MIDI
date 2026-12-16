@@ -220,6 +220,14 @@ static uint8_t old_midi_loop_cc_val = 0;
 static uint8_t sent_volume_cc = 0;
 static uint8_t pending_volume_cc = 0;
 static uint8_t pending_volume_visits = 0;
+#if OT_ADAPTIVE_CC7
+// Count only successfully transmitted steps. Limit how long a run
+// can affect a change after motion has stopped.
+static const int8_t runThreshold = OT_ADAPTIVE_CC7 == 1 ? 2 : 3;
+static const uint8_t runLifetime = OT_ADAPTIVE_CC7 == 1 ? 6 : 3;
+static int8_t volumeRun = 0;
+static uint8_t volumeRunAge = 0;
+#endif
 static uint8_t midi_velocity = 0;
 
 static uint8_t loop_hand_pos = 0; 
@@ -1332,7 +1340,17 @@ static uint8_t volumeControllerValue(uint8_t value, int16_t level, bool starting
 {
   // A bin is 32 mapped counts wide. A 14-count margin on each side
   // leaves the center of the next bin immediately reachable.
+#if OT_ADAPTIVE_CC7
+  if (refresh_midi_loop_cc || startingNote || value == 0 || value == 127
+      || sent_volume_cc == 0 || volumeRunAge == 0)
+    volumeRun = 0;
+  if (volumeRunAge != 0) --volumeRunAge;
+  const bool continuing = (volumeRun == runThreshold && value > sent_volume_cc)
+      || (volumeRun == -runThreshold && value < sent_volume_cc);
+  const int16_t margin = continuing ? 3 : 14;
+#else
   const int16_t margin = 14;
+#endif
   const int16_t distance = level - static_cast<int16_t>(sent_volume_cc) * 32;
   if (refresh_midi_loop_cc || startingNote || sent_volume_cc == 0
       || value == 0 || value == 127 || value == sent_volume_cc
@@ -1387,7 +1405,19 @@ void Application::midi_drain_continuous(
               || midi_try_msg_send(slotRemaining, midi_channel, 0xB0,
                   loop_midi_cc, value);
           if (!sent) break;
-          if (volume) sent_volume_cc = value;
+          if (volume)
+          {
+#if OT_ADAPTIVE_CC7
+            if (refresh_midi_loop_cc || value == 0 || value == 127 || sent_volume_cc == 0)
+              volumeRun = 0;
+            else if (value > sent_volume_cc)
+              volumeRun = runThreshold == 3 && volumeRun >= 2 ? 3 : (volumeRun > 0 ? 2 : 1);
+            else if (value < sent_volume_cc)
+              volumeRun = runThreshold == 3 && volumeRun <= -2 ? -3 : (volumeRun < 0 ? -2 : -1);
+            volumeRunAge = runLifetime;
+#endif
+            sent_volume_cc = value;
+          }
           pending_volume_visits = 0;
           refresh_midi_loop_cc = false;
         }

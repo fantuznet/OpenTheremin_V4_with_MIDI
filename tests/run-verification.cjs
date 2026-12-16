@@ -40,6 +40,10 @@ for (let index = 2; index < process.argv.length; index++) {
 
 const buildProfiles = Object.freeze([
   Object.freeze({name: 'default', flags: []}),
+  Object.freeze({name: 'rc-muted', flags: ['-DOT_ADAPTIVE_CC7=1']}),
+  Object.freeze({name: 'rc-short', flags: ['-DOT_ADAPTIVE_CC7=2']}),
+  Object.freeze({name: 'rc-audio', flags: ['-DOT_MUTE_AUDIO=0', '-DOT_EARLY_VOLUME_STAMP=1']}),
+  Object.freeze({name: 'rc-instrument', flags: ['-DOT_CONTROLLER_PROFILE=0', '-DOT_EARLY_VOLUME_STAMP=1']}),
   Object.freeze({name: 'instrument', flags: ['-DOT_CONTROLLER_PROFILE=0']}),
   Object.freeze({name: 'audio', flags: ['-DOT_MUTE_AUDIO=0']}),
   Object.freeze({name: 'usb115', flags: ['-DOT_MIDI_BAUD=115200UL']}),
@@ -138,6 +142,25 @@ runCommand(process.execPath, [calibrationStoreHarnessPath, hexPathFor(buildProfi
   'calibration store: interrupted-write and retry tests');
 runCommand(process.execPath, [calibrationTimeoutHarnessPath, hexPathFor(buildProfiles[0])],
   'calibration: missing reference-clock timeout and rollback');
+
+// Keep the release candidates separate from the original profile matrix.
+for (const name of ['rc-muted', 'rc-audio']) {
+  const flags = name === 'rc-audio' ? ['--audio-enabled'] : [];
+  for (const scenario of ['--volume-response', '--cc7-ramps', '--stress-default', '--sweep']) {
+    verify(name, 31250, [...flags, scenario], name + ': ' + scenario);
+  }
+  const image = hexPathFor(buildProfiles.find(profile => profile.name === name));
+  runCommand(process.execPath, [calibrationTimeoutHarnessPath, image, ...flags],
+    name + ': reference timeout and calibration rollback');
+}
+verify('rc-muted', 31250, ['--loop-reassign'], 'RC: reset CC7 on loop reassignment');
+verify('rc-muted', 31250, ['--rod-reassign'], 'RC: paired rod reassignment');
+verify('rc-muted', 31250, ['--saved', '--channel-change'], 'RC: change channel with saved settings');
+verify('rc-short', 31250, ['--volume-response'], 'RC: alternate CC7 lifetime');
+verify('rc-audio', 31250, ['--audio-enabled', '--audio-play'], 'RC: audio gain, timbres and mute');
+for (const scenario of ['--volume-response', '--audio-play', '--sweep', '--saved-controller']) {
+  verify('rc-instrument', 31250, ['--instrument', scenario], 'RC instrument: ' + scenario);
+}
 
 verify('instrument', 31250, ['--instrument', '--sweep'],
   'instrument: fresh and saved synth settings across 16 phases');
