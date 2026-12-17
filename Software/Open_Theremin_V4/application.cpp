@@ -220,6 +220,14 @@ static uint8_t old_midi_loop_cc_val = 0;
 static uint8_t sent_volume_cc = 0;
 static uint8_t pending_volume_cc = 0;
 static uint8_t pending_volume_visits = 0;
+#if OT_ADAPTIVE_CC7
+// Count only successfully transmitted steps. Limit how long a run
+// can affect a change after motion has stopped.
+static const int8_t runThreshold = OT_ADAPTIVE_CC7 == 1 ? 2 : 3;
+static const uint8_t runLifetime = OT_ADAPTIVE_CC7 == 1 ? 6 : 3;
+static int8_t volumeRun = 0;
+static uint8_t volumeRunAge = 0;
+#endif
 static uint8_t midi_velocity = 0;
 
 static uint8_t loop_hand_pos = 0; 
@@ -1332,7 +1340,17 @@ static uint8_t volumeControllerValue(uint8_t value, int16_t level, bool starting
 {
   // A bin is 32 mapped counts wide. A 14-count margin on each side
   // leaves the center of the next bin immediately reachable.
+#if OT_ADAPTIVE_CC7
+  if (refresh_midi_loop_cc || startingNote || value == 0 || value == 127
+      || sent_volume_cc == 0 || volumeRunAge == 0)
+    volumeRun = 0;
+  if (volumeRunAge != 0) --volumeRunAge;
+  const bool continuing = (volumeRun == runThreshold && value > sent_volume_cc)
+      || (volumeRun == -runThreshold && value < sent_volume_cc);
+  const int16_t margin = continuing ? 3 : 14;
+#else
   const int16_t margin = 14;
+#endif
   const int16_t distance = level - static_cast<int16_t>(sent_volume_cc) * 32;
   if (refresh_midi_loop_cc || startingNote || sent_volume_cc == 0
       || value == 0 || value == 127 || value == sent_volume_cc
@@ -1342,11 +1360,21 @@ static uint8_t volumeControllerValue(uint8_t value, int16_t level, bool starting
     return value;
   }
 
-  // A steady one-step reversal must eventually get through. Confirm it
-  // on the third matching observation, retrying if the UART budget is full.
+  // Track consecutive visits to the same candidate. Keep a confirmed
+  // value eligible for retry when this MIDI window has no room.
   if (value != pending_volume_cc) pending_volume_visits = 0;
   pending_volume_cc = value;
-  if (pending_volume_visits >= 2) return value;
+#if OT_ADAPTIVE_CC7 == 1
+  // The sent bin spans offsets 0..31. Only a shallow crossing
+  // (-3..-1 or 32..34) needs a fourth observation. A deeper move
+  // can still pass on the third visit or bypass confirmation above.
+  const int16_t edgeCounts = 3;
+  const bool nearBoundary = distance >= -edgeCounts && distance < 32 + edgeCounts;
+  const uint8_t requiredPriorVisits = nearBoundary ? 3 : 2;
+#else
+  const uint8_t requiredPriorVisits = 2;
+#endif
+  if (pending_volume_visits >= requiredPriorVisits) return value;
   ++pending_volume_visits;
   return sent_volume_cc;
 }
@@ -1387,7 +1415,19 @@ void Application::midi_drain_continuous(
               || midi_try_msg_send(slotRemaining, midi_channel, 0xB0,
                   loop_midi_cc, value);
           if (!sent) break;
-          if (volume) sent_volume_cc = value;
+          if (volume)
+          {
+#if OT_ADAPTIVE_CC7
+            if (refresh_midi_loop_cc || value == 0 || value == 127 || sent_volume_cc == 0)
+              volumeRun = 0;
+            else if (value > sent_volume_cc)
+              volumeRun = runThreshold == 3 && volumeRun >= 2 ? 3 : (volumeRun > 0 ? 2 : 1);
+            else if (value < sent_volume_cc)
+              volumeRun = runThreshold == 3 && volumeRun <= -2 ? -3 : (volumeRun < 0 ? -2 : -1);
+            volumeRunAge = runLifetime;
+#endif
+            sent_volume_cc = value;
+          }
           pending_volume_visits = 0;
           refresh_midi_loop_cc = false;
         }
@@ -1523,6 +1563,11 @@ void Application::midi_application(uint16_t elapsedTicks)
       // Preserve the established channel-change contract: publish up to six
       // bytes of current controller state, then atomically pre-position pitch
       // and start the note with the six reserved bytes.
+      // A paired rod update can consume all six pre-attack bytes. If the
+      // receiver is silent or needs a refresh, publish CC7 before the note.
+      // The paired update remains pending and the bend/note bundle stays intact.
+      if (loop_midi_cc == 7 && (sent_volume_cc == 0 || refresh_midi_loop_cc))
+        midi_controller_cursor = 0;
       midi_drain_continuous(remaining, remaining - 6);
       midi_try_note_start(remaining);
     }

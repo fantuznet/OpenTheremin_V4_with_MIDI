@@ -236,8 +236,11 @@ while (cpu.cycles < absoluteDeadline) {
     pitch = !pitch;
     portB.setPin(0, pitch);
     if (pitch && (cpu.data[timer1.TCCRB] & 0x40)) {
+      // Preserve the high byte latched by firmware between TCNT1L and TCNT1H.
+      const savedHigh = cpu.data[timer1.TCNT + 1];
       cpu.data[timer1.ICR] = cpu.readData(timer1.TCNT);
       cpu.data[timer1.ICR + 1] = cpu.data[timer1.TCNT + 1];
+      cpu.data[timer1.TCNT + 1] = savedHigh;
       cpu.setInterruptFlag(captureIRQ);
     }
     nextPitch += cpu.cycles < 40 * cyclesPerMs ? 9000 : 6800;
