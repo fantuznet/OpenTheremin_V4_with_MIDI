@@ -130,6 +130,8 @@ function verify(profileName, baud, options, label) {
 if (!skipBuild) {
   for (const profile of buildProfiles) compile(profile);
   compileCalibrationLogic();
+  runCommand(process.execPath, [path.join(__dirname, 'check-cc7-boundary.cjs'), buildRoot],
+    'CC7 confirmation thresholds on the emulated Uno');
 } else {
   console.log('Using prebuilt HEX files under ' + buildRoot);
 }

@@ -1360,11 +1360,21 @@ static uint8_t volumeControllerValue(uint8_t value, int16_t level, bool starting
     return value;
   }
 
-  // A steady one-step reversal must eventually get through. Confirm it
-  // on the third matching observation, retrying if the UART budget is full.
+  // Track consecutive visits to the same candidate. Keep a confirmed
+  // value eligible for retry when this MIDI window has no room.
   if (value != pending_volume_cc) pending_volume_visits = 0;
   pending_volume_cc = value;
-  if (pending_volume_visits >= 2) return value;
+#if OT_ADAPTIVE_CC7 == 1
+  // The sent bin spans offsets 0..31. Only a shallow crossing
+  // (-3..-1 or 32..34) needs a fourth observation. A deeper move
+  // can still pass on the third visit or bypass confirmation above.
+  const int16_t edgeCounts = 3;
+  const bool nearBoundary = distance >= -edgeCounts && distance < 32 + edgeCounts;
+  const uint8_t requiredPriorVisits = nearBoundary ? 3 : 2;
+#else
+  const uint8_t requiredPriorVisits = 2;
+#endif
+  if (pending_volume_visits >= requiredPriorVisits) return value;
   ++pending_volume_visits;
   return sent_volume_cc;
 }

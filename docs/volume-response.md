@@ -8,7 +8,9 @@ We compared [MrDham V2.1](https://github.com/MrDham/OpenTheremin_V4_with_MIDI/tr
 
 The pitch oscillator uses a hardware timestamp. Interrupt INT0 reads the volume timestamp in software, so a busy sample interrupt can delay it. Near a MIDI boundary, 64 Timer1 counts (4 μs) span a complete CC7 unit. The quarter-step filter reduces these variations but the final integer can still cross a boundary in either direction.
 
-The updated firmware checks a margin of 14 mapped counts around a boundary, where a CC7 unit is 32 counts. Only a change inside that margin needs three matching observations. A stable small movement can therefore cost two extra scheduler visits, nominally about 9 ms with no contention. A brief movement near the boundary may be suppressed. Large changes, full scale, zero, leaving silence, note attacks and mapping refreshes bypass the check. The last transmitted CC7 is kept separate from the raw value used for note triggering and velocity.
+The v2.3.1 fixed filter checks a margin of 14 mapped counts around a boundary, where a CC7 unit is 32 counts. Only a change inside that margin needs three matching observations. A stable small movement can therefore cost two extra scheduler visits, nominally about 9 ms with no contention. A brief movement near the boundary may be suppressed. Large changes, full scale, zero, leaving silence, note attacks and mapping refreshes bypass the check. The last transmitted CC7 is kept separate from the raw value used for note triggering and velocity.
+
+[RC3 MIDI only](cc7-rc.md#what-changed-in-rc3) uses a fourth observation at shallow crossings and keeps the faster margin during sustained movement. The original comparisons below use the earlier firmware.
 
 ## Why the instrument was slower with both hands moving
 
