@@ -146,7 +146,7 @@ runCommand(process.execPath, [calibrationTimeoutHarnessPath, hexPathFor(buildPro
 // Keep the release candidates separate from the original profile matrix.
 for (const name of ['rc-muted', 'rc-audio']) {
   const flags = name === 'rc-audio' ? ['--audio-enabled'] : [];
-  for (const scenario of ['--volume-response', '--cc7-ramps', '--stress-default', '--sweep']) {
+  for (const scenario of ['--volume-response', '--cc7-ramps', '--note-attack', '--stress-default', '--sweep']) {
     verify(name, 31250, [...flags, scenario], name + ': ' + scenario);
   }
   const image = hexPathFor(buildProfiles.find(profile => profile.name === name));
@@ -162,6 +162,8 @@ for (const scenario of ['--volume-response', '--audio-play', '--sweep', '--saved
   verify('rc-instrument', 31250, ['--instrument', scenario], 'RC instrument: ' + scenario);
 }
 
+verify('instrument', 31250, ['--instrument', '--note-attack'],
+  'instrument: CC7 before Note On with either paired rod assignment');
 verify('instrument', 31250, ['--instrument', '--sweep'],
   'instrument: fresh and saved synth settings across 16 phases');
 verify('instrument', 31250, ['--instrument', '--audio-play'],

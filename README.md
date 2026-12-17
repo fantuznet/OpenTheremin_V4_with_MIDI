@@ -25,7 +25,7 @@ Use an OpenTheremin V4 as a hands-free MIDI controller for rekordbox or another 
 
 ## Downloads and compatibility
 
-**Testing v2.4.0-rc.1?** See the [two CC7 release candidate profiles, build flags and rollback steps](docs/cc7-rc.md). The table below lists stable downloads.
+**Testing [v2.4.0-rc.2](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.4.0-rc.2)?** See the [two CC7 release candidate profiles, build flags and rollback steps](docs/cc7-rc.md). The table below lists stable downloads.
 
 | Component | Availability |
 | --- | --- |
