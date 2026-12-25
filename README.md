@@ -113,26 +113,26 @@ This repository also includes the schematics, circuit board designs, and bills o
 Version 2.0 of MIDI SW has been improved to better support synthesizers compatible with MIDI Polyphonic Expression (MPE) technology (Support of monophonic aftertouch, list of CC for volume loop more in line with specific musical gestures of MPE instruments, first startup configuration compatible with MPE). MPE offers many advantages for the MIDI theremins (see "First user experience..." later in this readme file).   
 
 ### New : Save your favourite configuration
-Version 2.0 and higher also provides the capacity to save your favourite startup configuration in EEPROM so as it persits after power OFF/ON cycle (see "Calibration and configuration saving" later in this document). 
+Version 2.0 and higher also provides the capacity to save your favourite startup configuration in EEPROM so that it persists after power OFF/ON cycle (see "Calibration and configuration saving" later in this document). 
 
 ### Open Source Theremin based on the Arduino Platform
 
-OpenTheremin is an arduino based real Theremin instrument. The legendary music instrument was invented by Leon Theremin back in 1920. The theremin is played with two antennas, one to control the pitch and one for volume. The electronic shield with two ports to connect those antennas comprises two heterodyne oscillators to measure the distance of the hand to the antenna when playing the instrument. The resulting signal is fed into a AtMega328P microcontroller. After linearization and filtering the circuit generates the instruments sound that is then played through a high quality digital analog audio converter on the board. The characteristics of the sound can be determined by a wave table on the arduino.
+OpenTheremin is an Arduino-based real theremin instrument. The legendary music instrument was invented by Leon Theremin back in 1920. The theremin is played with two antennas, one to control the pitch and one for volume. The electronic shield with two ports to connect those antennas comprises two heterodyne oscillators to measure the distance of the hand to the antenna when playing the instrument. The resulting signal is fed into an ATmega328P microcontroller. After linearization and filtering the circuit generates the instrument's sound that is then played through a high quality digital analog audio converter on the board. The characteristics of the sound can be determined by a wave table on the arduino.
 
 For more info on the open source project and on availability of ready made shield see:
 
 http://www.gaudi.ch/OpenTheremin/
 
 ### MIDI 1.0 standard
-MIDI is an acronym for Musical Interface for Digital Instrument. It is a quite old standard dating
+MIDI is an acronym for Musical Instrument Digital Interface. It is a quite old standard dating
 back to 1983 that was initially designed to connect together (keyboard) synthesizers. 
-MIDI 1.0 standard is implemented here in the open theremin to allow its usesr to control an external syntheziser. 
+MIDI 1.0 standard is implemented here in the open theremin to allow its users to control an external synthesizer. 
 More information about MIDI and Theremin : https://app.box.com/s/s3yx1ro1v8ay061626wy09vmbo7do23q 
 
 ### MPE (MIDI Polyphonic Expression)
 MIDI Polyphonic Expression is an attempt to adapt MIDI 1.0 protocol to polyphonic continuous controllers. 
 The development of these controllers by the late 2010’s led to the development of software synths that can be interesting to play with a theremin because of their great Pitch Bend Range of 48 semitones allowing long glissandos. 
-Somehow, MPE also incidentaly formalized the way to interact with monophonic continuous controlers like the theremin. 
+Somehow, MPE also incidentally formalized the way to interact with monophonic continuous controllers like the theremin. 
 
 The onboard USB connection uses a CH340 serial adapter. Direct USB MIDI requires a separate interface. For a compact add-on MIDI connector, see the [MIDI Association TRS specification](https://www.midi.org/midi-articles/trs-specification-adopted-and-released) and the [hardware smoke-test worksheet](docs/hardware-smoke-test.md).
 
@@ -152,18 +152,18 @@ Surge XT is a free, open-source (GNU GPL3) hybrid synthesizer. It is completely 
 
 ### How does it work ? 
 
-The MIDI open theremin generates NOTE ON/OFF messages and  Continuous Controler changes (MIDI CC) depending on settings and hands' position next to antennas. 
+The MIDI open theremin generates NOTE ON/OFF messages and  Continuous Controller changes (MIDI CC) depending on settings and hands' position next to antennas. 
 
 
 MIDI CC: 
 
-It is possible to assign independant MIDI CCs to the PITCH ANTENNA (ROD) and to the VOLUME ANTENNA (LOOP).  
+It is possible to assign independent MIDI CCs to the PITCH ANTENNA (ROD) and to the VOLUME ANTENNA (LOOP).  
 
 NOTE ON/OFF: 
 
 In MIDI standard NOTE ON/OFF messages have a NOTE NUMBER and a VELOCITY. 
 
-Let's consider a Fade-in / Picth Variation / Fade-out sequence (I use right handed convention): 
+Let's consider a Fade-in / Pitch Variation / Fade-out sequence (I use right handed convention): 
 
  1. Fade-In
 
@@ -191,15 +191,15 @@ For rekordbox, Channel Pressure has no automatic audio-FX meaning. Its documente
 
 MUTE CAPACITIVE BUTTON: 
 
-Sends current NOTE OFF, ALL NOTE OFF and ALL SOUND OFF messages on selected channel so as no sound survives to "mute order" and keep the theremin in mute state (no sound and no MIDI massages) until it is pushed again. 
+Sends current NOTE OFF, ALL NOTE OFF and ALL SOUND OFF messages on selected channel so as no sound survives to "mute order" and keep the theremin in mute state (no sound and no MIDI messages) until it is pushed again. 
 
 ### Settings
 
 The original MrDham eight-position menu arrangement is intentionally preserved. The Register knob selects one of the eight sectors and the Timbre knob changes that sector's value. A selector move must cross a 32-ADC-count threshold; data-knob changes continue to use the last selector position that crossed that threshold, which reduces accidental writes into a neighboring sector. This is hysteresis, not a change to the menu labels or values.
  
- "Register" pot becomes "Selected Parameter" pot and have 8 positions. 
+ "Register" pot becomes "Selected Parameter" pot and has 8 positions. 
  
- "Timbre" pot becomes "Parameter's Value" and have a variable number of positions depending on selected parameter: 
+ "Timbre" pot becomes "Parameter's Value" and has a variable number of positions depending on selected parameter: 
  
  1. Register: 3 positions (-1 Octave, center, +1 Octave) as in original Open Theremin V4 
 
@@ -212,7 +212,7 @@ The original MrDham eight-position menu arrangement is intentionally preserved. 
 
  5. Pitch bend range: 8 positions (1, 2, 4, 5, 7, 12, 24, 48 Semitones). 
      For classical glissando and in order to have same note on audio and MIDI, use exactly same pitch bend range on your synth. 
-     Maximum setting possible is recomended.
+     Maximum setting possible is recommended.
 
  6. Volume trigger / Velocity sensitivity (how fast moves the volume loop's hand): 128 positions (0 to 127)
 
@@ -222,7 +222,7 @@ The original MrDham eight-position menu arrangement is intentionally preserved. 
 
     Volume trigger = 127 (Maximum) won't generate any NOTE ON. It can be used to generate MIDI CC only.
 
-    Tweakable parameter in application.cpp: "#define VELOCITY_SENS 9" -> How easy it is to reach highest velocity (127). Something betwen 5 and 12.
+    Tweakable parameter in application.cpp: "#define VELOCITY_SENS 9" -> How easy it is to reach highest velocity (127). Something between 5 and 12.
     Changing this to your taste may require some test and trial.
      
  7. Rod antenna MIDI CC: 8 positions
@@ -231,19 +231,19 @@ The original MrDham eight-position menu arrangement is intentionally preserved. 
 
     For 14 Bit CC messages, MSB and LSB are always sent together and in the following order: MSB (1st), LSB (2nd) as per MIDI 1.0 Standard.
 
-    The receiver can bufferize MSB to synchronize it with the LSB.
+    The receiver can buffer the MSB to synchronize it with the LSB.
 
     In function "Application::set_parameters" of application.cpp you can tweak the code to configure the list of CC associated Rod antenna.
 
-    You can aslo scale the CC sensivity to hand movement (128 corresponding to 1:1 scale).
+    You can also scale the CC sensitivity to hand movement (128 corresponding to 1:1 scale).
 
     Manipulation of Rod antenna MIDI CC is not error proof. It is much easier to change its value in MUTE mode. 
     
  8. Loop antenna MIDI CC: 8 positions
 
-     None, 1-Modulation, 2-breath, 4-Pedal, 7-Volume, 11-Expression, 71-Resonnance, 74-Cutoff
+     None, 1-Modulation, 2-breath, 4-Pedal, 7-Volume, 11-Expression, 71-Resonance, 74-Cutoff
 
-     Before 2.0, the 8 positions used to be 1-Modulation, 7-Volume, 11-Expression, 71-Resonnance, 74-Cutoff, 91-Reverb, 93-Chorus, 95-Phaser. This modification was decided in order to allow "None" option and to give priority to CC numbers that better correspond to a musical gesture than to an effect control (e.g. Breath over Reverb).
+     Before 2.0, the 8 positions used to be 1-Modulation, 7-Volume, 11-Expression, 71-Resonance, 74-Cutoff, 91-Reverb, 93-Chorus, 95-Phaser. This modification was decided in order to allow "None" option and to give priority to CC numbers that better correspond to a musical gesture than to an effect control (e.g. Breath over Reverb).
 
      In function "Application::set_parameters" of application.cpp you can tweak the code to configure the list of CC associated Loop antenna.
 
@@ -251,7 +251,7 @@ The original MrDham eight-position menu arrangement is intentionally preserved. 
    
 Select a Parameter and move "Parameter's Value" to change corresponding setting 
 
-While you rotate the pots, the LED toggles (OFF/PINK) every steps to give you some angular feedback before going back to PLAY/MUTE Status. 
+While you rotate the pots, the LED toggles (OFF/PINK) every step to give you some angular feedback before going back to PLAY/MUTE Status. 
 Please look at the quick guide here for more detail: https://github.com/MrDham/OpenTheremin_V4_with_MIDI/blob/main/Antiseche%20open%20theremin%20PnB.pdf 
  
 ### Default Startup configuration
@@ -277,7 +277,7 @@ This branch defaults to the two-controller configuration described above. For th
 Before version 2.0 it used to be: Register = Center, Timbre = 1st Waveform, Channel = MIDI Channel 1, Note Lifecycle = Legato on/Pitch Bend on, Pitch bend range = 2 Semitones, Volume trigger = 0, Rod antenna MIDI CC = None, Loop antenna MIDI CC = 7-Volume
 
 
-You can save your own favourite startup configuration in EEPROM (see "CALIBRATION AND SAVING STARTUP CONFIGURATION") so as it persists after Power OFF ON cycle. 
+You can save your own favourite startup configuration in EEPROM (see "Calibration and configuration saving" below) so that it persists after Power OFF ON cycle. 
 
 ### Technical detail about MPE impacting settings
 
@@ -285,17 +285,17 @@ A global principle of MPE is to define one or two zones (called Upper and Lower 
 each one having a Manager Channel (1 or 16) and a group of Member Channels (between Channel 2 and
 Channel 15). These Member Channels are purposed to distribute the polyphonic notes when using a
 polyphonic controller, each note being taken as a monophonic instrument. This way, each note can
-have its own Pitch Bend, its own Aftertouch and its own Continuous Controlers. Hence the name of
+have its own Pitch Bend, its own Aftertouch and its own Continuous Controllers. Hence the name of
 “polyphonic expression”.
 
-A common default setting of MPE synths is to have Pich Bend Range of Manager Channel set to 2 (for Pitch wheel control) and
+A common default setting of MPE synths is to have Pitch Bend Range of Manager Channel set to 2 (for Pitch wheel control) and
 Pitch Bend Range of Member Channels set to 48 (for long glissandos). 
 
 Without entering into too much detail here, the theremin being monophonic, it simply needs to use
 one of the Member Channels (e.g. Channel 2 for the Lower Zone) and to have Pitch Bend Range set
-to 48 to be able to control properly a MPE synth. 
+to 48 to be able to properly control an MPE synth. 
 
-However, there is one limitation : The open theremin won't send any RPN message to configure the receiver (the role to configure another device is not taken by the open theremin, intentionally). It is up the user to configure the synth with proper settings. Activating MPE with with one zone (Lower Zone) and one Member Channel should work properly. This point is to be considered particularly when using a DAW.  
+However, there is one limitation : The open theremin won't send any RPN message to configure the receiver (the role to configure another device is not taken by the open theremin, intentionally). It is up to the user to configure the synth with proper settings. Activating MPE with one zone (Lower Zone) and one Member Channel should work properly. This point is to be considered particularly when using a DAW.  
 
 ### Calibration and configuration saving
 
@@ -341,7 +341,7 @@ For this product line, log bugs, requests and test results in [fantuznet/OpenThe
 ### Any questions about MIDI and theremins ?
 The answer is probably there: https://app.box.com/s/s3yx1ro1v8ay061626wy09vmbo7do23q 
 
-### Added and removed compare to Open Theremin V4. 
+### Added and removed compared to Open Theremin V4. 
 Serial communication implemented for program monitoring purpose was removed (Particularly during calibration).
 If you need to monitor calibration for antenna problem fixing, please use original master branch from 
 https://github.com/GaudiLabs/OpenThereminV4. 
@@ -349,12 +349,12 @@ https://github.com/GaudiLabs/OpenThereminV4.
 Serial port is used to send MIDI messages now. 
 
 ### How to know in which firmware version the device is running
-* V1.x: The melody at the begining of calibration is an ascending sequence: C4, C5, C6.
-* V2.x: The melody at the begining of calibration is a descending sequence: C6, C5, C4. 
+* V1.x: The melody at the beginning of calibration is an ascending sequence: C4, C5, C6.
+* V2.x: The melody at the beginning of calibration is a descending sequence: C6, C5, C4. 
   
-### Aknowledgement
+### Acknowledgement
 All this is based on the original project created by Urs Gaudenz with great contributions from Thierry Frenkel. Open theremin V3 and now V4 have been great fun to play since 2017 for me. Thanks !
 
-Many thanks to @JuliusKB (https://github.com/JuliusKB) for test, trial and fruitfull challenge on design during the developement phase of version 1.0. 
+Many thanks to @JuliusKB (https://github.com/JuliusKB) for test, trial and fruitful challenge on design during the development phase of version 1.0. 
 
 Many thanks to Pat Morisson (https://www.saxophoneboutique.com/) for his testing, and for encouraging to explore MPE during the development phase of version 2.0. He was a huge help in setting up a “plug-and-play” scenario with MIDI. 
