@@ -74,3 +74,25 @@ jobs:
           path: ${{ runner.temp }}/uno-downloads/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Prepare RC downloads separately from default builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/uno-rc"
+          cp tests/.build/rc-audio/Open_Theremin_V4.ino.hex "$RUNNER_TEMP/uno-rc/OpenThereminV4-audio-midi-31250.hex"
+          cp tests/.build/rc-muted/Open_Theremin_V4.ino.hex "$RUNNER_TEMP/uno-rc/OpenThereminV4-midi-only-31250.hex"
+          cd "$RUNNER_TEMP/uno-rc"
+          test -s OpenThereminV4-audio-midi-31250.hex
+          test -s OpenThereminV4-midi-only-31250.hex
+          sha256sum OpenThereminV4-audio-midi-31250.hex OpenThereminV4-midi-only-31250.hex > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Preserve verified RC images
+        uses: actions/upload-artifact@v7
+        with:
+          name: opentheremin-v4-uno-rc
+          path: ${{ runner.temp }}/uno-rc/
+          if-no-files-found: error
+          retention-days: 14

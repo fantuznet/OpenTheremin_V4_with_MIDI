@@ -86,10 +86,18 @@ void ihInitialiseTimer()
   TIMSK0 = 0;
 }
 
+#if OT_EARLY_VOLUME_STAMP
+static volatile bool volumeStampReady;
+static volatile uint16_t volumeStamp;
+#endif
+
 void ihInitialiseInterrupts()
 {
   /* Setup interrupts for Wave Generator and Volume read */
   EICRA = (1 << ISC00) | (1 << ISC01) | (1 << ISC11) | (1 << ISC10); // The rising edges of INT0 and INT1 generate an interrupt request.
+#if OT_EARLY_VOLUME_STAMP
+  volumeStampReady = false;
+#endif
   reenableInt1 = true;
   EIMSK = (1 << INT0) | (1 << INT1); // Enable External Interrupt INT0 and INT1
 }
@@ -126,6 +134,22 @@ void ihInitialiseVolumeMeasurement() //Measurement of variable frequency oscilla
   TCCR1C = 0;
 }
 
+#if OT_EARLY_VOLUME_STAMP
+// A volume edge can arrive during the non-nested sample interrupt.
+// Save the first observed timestamp. Leave INT0 pending so it remains
+// responsible for publication and resets the debounce counter as usual.
+static inline __attribute__((always_inline)) void samplePendingVolume()
+{
+  if ((EIFR & _BV(INTF0)) && !volumeStampReady)
+  {
+    volumeStamp = TCNT1;
+    volumeStampReady = true;
+  }
+}
+#else
+static inline void samplePendingVolume() {}
+#endif
+
 /* Externaly generated 31250 Hz Interrupt for WAVE generator (32us) */
 ISR(INT1_vect)
 {
@@ -138,17 +162,26 @@ ISR(INT1_vect)
 
   // Latch previously written DAC value:
   SPImcpDAClatch();
+  samplePendingVolume();
 
 #if !OT_MUTE_AUDIO
   int16_t waveSample;
   uint32_t scaledSample = 0;
+#if OT_EARLY_VOLUME_STAMP
+  // Read the top ten phase bits without a six-shift loop on AVR.
+  uint16_t offset = uint16_t(highByte(pointer)) << 2;
+  if (pointer & 0x80) offset |= 2;
+  if (pointer & 0x40) offset |= 1;
+#else
   uint16_t offset = (uint16_t)(pointer >> 6) & 0x3ff;
+#endif
 
   // Play sound:
   // Read next wave table value
   waveSample = (int16_t)pgm_read_word_near(wavetables[vWavetableSelector] + offset);
   // scale with volume
   scaledSample = ((int32_t)waveSample * (uint32_t)vScaledVolume) >> 16; // The compiler optimizes this better than any assembly written by hand !!!
+  samplePendingVolume();
   // send out
   SPImcpDACsend(scaledSample + MCP_DAC_BASE); //Send result to Digital to Analogue Converter (audio out) (5.5 us)
   // move on:
@@ -156,6 +189,7 @@ ISR(INT1_vect)
 #endif
 
   incrementTimer(); // update 32us timer
+  samplePendingVolume();
   incrementMidiTimer();           // update 32us miditimer
 
 
@@ -194,6 +228,7 @@ ISR(INT1_vect)
     vol = pending_vol;
     volumeValueAvailable = true;
   }
+  samplePendingVolume();
   // Output CV only if new values available
   /* 
  * At the very end to limit potential interference with sound generation
@@ -220,7 +255,19 @@ ISR(INT1_vect)
 /* VOLUME read - interrupt service routine for capturing volume counter value */
 ISR(INT0_vect)
 {
+#if OT_EARLY_VOLUME_STAMP
+  if (volumeStampReady)
+  {
+    vol_counter_i = volumeStamp;
+    volumeStampReady = false;
+  }
+  else
+  {
+    vol_counter_i = TCNT1;
+  }
+#else
   vol_counter_i = TCNT1;
+#endif
   debounce_v = 0;
 };
 

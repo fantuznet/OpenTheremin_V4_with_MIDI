@@ -64,6 +64,30 @@
 #error "OT_MUTE_AUDIO must be 0 or 1."
 #endif
 
+// RC options. Keep the v2.3.1 behavior unless a build explicitly opts in.
+// Enable only on builds that include the audio ISR and wave tables.
+#ifndef OT_EARLY_VOLUME_STAMP
+#define OT_EARLY_VOLUME_STAMP 0
+#endif
+#if OT_EARLY_VOLUME_STAMP != 0 && OT_EARLY_VOLUME_STAMP != 1
+#error "OT_EARLY_VOLUME_STAMP must be 0 or 1."
+#endif
+#if OT_EARLY_VOLUME_STAMP && OT_MUTE_AUDIO
+#error "OT_EARLY_VOLUME_STAMP requires audio."
+#endif
+
+// MIDI-only CC7 directional hysteresis. 0 keeps the stable fixed margin.
+// 1 relaxes it after two updates. 2 requires three and expires sooner.
+#ifndef OT_ADAPTIVE_CC7
+#define OT_ADAPTIVE_CC7 0
+#endif
+#if OT_ADAPTIVE_CC7 < 0 || OT_ADAPTIVE_CC7 > 2
+#error "OT_ADAPTIVE_CC7 must be 0, 1 or 2."
+#endif
+#if OT_ADAPTIVE_CC7 && !OT_MUTE_AUDIO
+#error "OT_ADAPTIVE_CC7 requires a muted build."
+#endif
+
 // Set to build with logarithmic 1V/oct pitch control voltage output
 #define CV_LOG 1
 
