@@ -44,8 +44,10 @@ npm --prefix tests run test:syntax
 npm --prefix tests test
 ```
 
-The final command builds five Uno profiles and the calibration sketch, then
-exercises compiled code with AVR8js. Record flash and static RAM, worst
+The final command builds the Uno profiles defined in the
+[verification runner](../tests/run-verification.cjs) and the calibration sketch,
+then exercises the compiled code with AVR8js. Use the [verification matrix](verification.md)
+for the cases covered by each profile. Record flash and static RAM, worst
 interrupt time, burst size and [CC7 response](volume-response.md) for
 affected profiles. Coordinate intentional UART changes with the
 [Bridge fixtures](https://github.com/fantuz/OpenTheremin-Bridge/tree/main/tests/fixtures).
