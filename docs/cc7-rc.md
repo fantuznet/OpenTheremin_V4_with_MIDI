@@ -79,11 +79,11 @@ Run `npm --prefix tests ci` and `npm --prefix tests test` with Arduino CLI and a
 
 ## Hardware checks before promotion
 
-1. Save a copy of your existing firmware and EEPROM if available. Use a normal sketch upload. Avoid a chip erase or bootloader upload. Leave Function untouched during upload.
+1. Record the installed firmware profile and verify the matching HEX file and an EEPROM backup before changing firmware. Use a normal sketch upload. Avoid a chip erase or bootloader upload. Leave Function untouched during upload.
 2. Select the numbered serial port at 31,250 in [OpenTheremin Bridge](https://github.com/fantuz/OpenTheremin-Bridge/releases/tag/v0.5.1). Listen on the built-in MIDI port or loopMIDI. Select only one route.
-3. Compare RC2 and RC3 MIDI only with the same mappings. Hold near and away from a CC7 transition for 30 seconds each. Check deliberate one-unit steps, slow fades, sweeps, reversals, both endpoints, CC18 and USB reconnection. Record any missed or delayed steps alongside the stationary counts.
-4. For the audio build, start at low speaker volume. Check pitch, quiet attacks, timbre, gate, CV and mute. Check calibration separately when ready to update the stored calibration.
+3. Compare v2.3.1 and RC3 MIDI only with the same saved settings. RC2 is optional if you already have a verified copy. Hold near and away from a CC7 transition for 30 seconds each. Check deliberate one-unit steps, slow fades, sweeps, reversals, both endpoints, CC18 and USB reconnection. Record any missed or delayed steps alongside the stationary counts.
+4. Compare v2.3.1 and RC3 Audio + MIDI at low speaker volume. Check pitch, quiet attacks, timbre, gate, CV and mute. Check calibration separately when ready to update the stored calibration.
 5. If you already use notes and a paired rod mapping, check quiet attacks with an external synth responding to CC7. Compare with the same saved settings on both versions. No setup change is needed for the regular CC7/CC18 controller.
-6. Roll back using the corresponding [v2.3.1 HEX](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.1). A firmware rollback alone cannot undo any settings or calibration saved during testing.
+6. Restore the verified original image and check the saved settings, calibration and MIDI output. If you started with [v2.3.1](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/releases/tag/v2.3.1), use its matching profile. Reflashing alone cannot undo settings or calibration saved during testing.
 
 Track results in [issue #17](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/17). Physical DIN remains outside this test.

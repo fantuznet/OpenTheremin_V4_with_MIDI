@@ -9,7 +9,7 @@ All profiles target `arduino:avr:uno` on the 16 MHz ATmega328P. Definitions not 
 | Profile | Build definitions | Intended transport | Expected consequence |
 |---|---|---|---|
 | Instrument comparison | `OT_CONTROLLER_PROFILE=0` | 31,250 baud with sound and two-byte pressure | Matches the musical defaults proposed in upstream PR #28. Saved settings override the fresh mapping. |
-| Shared bridge-safe controller | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1` | CH340 USB serial and physical MIDI OUT in parallel | Release candidate and normal controller profile. Every emitted message is three bytes, so Channel Pressure is suppressed. |
+| Shared bridge-safe controller | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1` | CH340 USB serial and physical MIDI OUT in parallel | Default controller without the RC3 filter. See [the RC3 build flags](cc7-rc.md) for both downloads. Every emitted message is three bytes, so Channel Pressure is suppressed. |
 | Standards-aware expressive | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=0`, `OT_MUTE_AUDIO=1` | Physical MIDI OUT and/or CH340 USB serial through OpenTheremin Bridge | Restores two-byte Channel Pressure. Do not feed this mixed-length stream to a legacy bridge that blindly groups bytes in threes. |
 | USB 115 diagnostic | `OT_MIDI_BAUD=115200`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=1` | CH340 USB serial to a bridge configured for 115200 | Lower serial wire time for USB-only comparison. The physical output is not valid DIN MIDI at this baud. |
 | Audio-enabled regression | `OT_MIDI_BAUD=31250`, `OT_MIDI_THREE_BYTE_ONLY=1`, `OT_MUTE_AUDIO=0` | Shared USB serial / physical MIDI, plus theremin audio | Confirms that restoring the wavetable path still fits the sample window. It is not the controller-product default. |
@@ -60,12 +60,19 @@ npm --prefix tests ci
 npm --prefix tests test
 ```
 
-The verified CI combination is Node.js 20.19, Arduino CLI 1.5.1 and Arduino AVR Boards 1.8.8. The runner builds all five profiles plus the deterministic calibration-logic sketch under `tests/.build/`. Set the `ARDUINO_CLI` environment variable to the full executable path when `arduino-cli` is not on `PATH`. To validate already-built images, run `npm --prefix tests run test:prebuilt -- --build-root <directory>` with profile subdirectories named `default`, `instrument`, `audio`, `usb115` and `native-din`, plus `calibration-logic`.
+The verified CI combination is Node.js 20.19, Arduino CLI 1.5.1 and Arduino AVR Boards 1.8.8. The runner builds nine firmware profiles plus the deterministic calibration-logic sketch under `tests/.build/`. Set the `ARDUINO_CLI` environment variable to the full executable path when `arduino-cli` is not on `PATH`. To test prebuilt images, run `npm --prefix tests run test:prebuilt -- --build-root <directory>` with the following files under the build root.
 
-CI builds and tests the instrument profile for comparison. The two download images remain the muted controller and the audio-enabled controller.
+- `Open_Theremin_V4.ino.hex` in each of `default`, `rc-muted`, `rc-short`, `rc-audio`, `rc-instrument`, `instrument`, `audio`, `usb115` and `native-din`.
+- `calibration-logic/calibration_logic_test.ino.hex`.
+
+The prebuilt command skips `check-cc7-boundary.cjs`. Run `npm --prefix tests test` for the complete suite, including that check.
+
+Only `rc-muted` (MIDI only) and `rc-audio` (Audio + MIDI) correspond to the [RC3 downloads](cc7-rc.md). The other builds are for comparison and regression testing.
 
 | Profile / harness | Cases run by `tests/run-verification.cjs` |
 |---|---|
+| `rc-muted` and `rc-audio` | CC7 steps and ramps, note attacks, default scheduler stress, interrupt sweeps, reference timeout and calibration rollback. The muted build also tests loop, rod and channel changes. The audio build checks playback, gain, timbres and mute. |
+| `rc-short` and `rc-instrument` | Alternate CC7 confirmation timing on the muted controller, plus volume response, audio playback, sweeps and saved controller settings on the instrument comparison build. |
 | Instrument | Fresh and saved sweeps, musical defaults, pressure, pitch bend, controller override, CRC fallback, register and timbre changes and Mute. |
 | Muted controller, audio controller and instrument | [CC7 latency, holds and quiet attacks](volume-response.md), single-unit movement on the muted build, endpoints and panic. |
 | Shared 31,250, muted, three-byte | Full boot-record selection and rejection suite for controller settings and calibration; legacy erasure/migration; channel-change selector boundary; stationary loop/rod reassignment; 16 fresh plus 16 saved interrupt phases; and a greater-than-one-second default scheduler stress. |
