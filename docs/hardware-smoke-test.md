@@ -1,5 +1,7 @@
 # OpenTheremin V4 physical smoke-test worksheet
 
+The fantuznet controller fork uses this worksheet for release decisions. Upstream maintainers can use individual checks as needed.
+
 Use this worksheet for the **opt-in controller** (`OT_CONTROLLER_PROFILE=1`). All defaults below refer to that build. For the standard instrument, start with the [audio guide](audio.md) and verify channel 2 notes, CC7, bend and pressure against the [instrument settings](../README.md#default-startup-configuration). Keep the MIDI capture, build manifest and any scope screenshots with the result.
 
 ## Test record
@@ -196,7 +198,7 @@ Do not compare the 115,200 wire time alone with DIN. CH340 buffering, Windows sc
 
 Overall decision: **PASS / FAIL / CONDITIONAL**
 
-A final hardware-release PASS requires the default USB path, calibration, nine-sample endpoint gesture, settings/calibration power-cycle recovery and MCU-TX scheduler trace to pass. Physical DIN and the variable-length profile may be marked unverified only when the release notes omit those support claims. Legacy migration may use the backed-up hardware procedure above or be declared emulator-only in a pre-release; a final upgrade claim requires the physical migration row.
+For the fantuznet controller fork, a final hardware-release PASS requires the default USB path, calibration, nine-sample endpoint gesture, settings/calibration power-cycle recovery and MCU-TX scheduler trace to pass. Physical DIN and the variable-length profile may be marked unverified only when the release notes omit those support claims. Legacy migration may use the backed-up hardware procedure above or be declared emulator-only in a pre-release; a final upgrade claim requires the physical migration row.
 
 Open follow-ups and observations:
 

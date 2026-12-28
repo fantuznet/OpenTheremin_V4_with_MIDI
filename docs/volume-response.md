@@ -45,6 +45,26 @@ Peak sample time runs from the external clock edge through interrupt return. A l
 
 In a separate [digital audio test](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/20), the updated instrument and audio controller rendered A4 at 440.12 Hz. All eight timbre RMS levels stayed within 0.43% of their respective baselines. When volume edges stopped before Mute, the DAC reached sustained silence within 0.60 ms. The muted build remained silent. These checks cannot establish analog sound quality.
 
+## Scheduler interval comparison
+
+[MrDham suggested](https://github.com/MrDham/OpenTheremin_V4_with_MIDI/pull/28#issuecomment-8158180029) allowing a full 20-byte update every 200 ticks. The loop CC uses three bytes, a paired rod CC six, Channel Pressure two and a legato transition nine including bend. At 31,250 baud with 8N1 framing, 20 bytes occupy 6.400 ms. The current 12-byte allowance uses 3.840 ms of a nominal 4.512 ms interval.
+
+The [UART writer](../Software/Open_Theremin_V4/application.cpp) waits for the data register to become available. A longer burst can keep the foreground busy while sensor updates arrive. The current scheduler limits that wait, prioritizes note releases and can replace a pending continuous value with a newer one.
+
+We compared the [instrument at `e068ab0`](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/commit/e068ab0bb9b113b7b5c873bbc3dd05e4cecda78a) with two local Uno builds. One changed only the interval and budget. The other sent changed values in fixed order without the rotating budget or rod reservation, preserving note transactions. The extended simulation used eight simultaneous pitch and volume steps 47 ms apart at each of 16 offsets from 0 to 7.5 ms in 0.5 ms increments. Each delay ends at the estimated final byte of the first CC7 message crossing the midpoint.
+
+| Instrument build | Median CC7 | p95 CC7 | Median time between visits under load |
+| --- | ---: | ---: | ---: |
+| Current, 141 ticks and 12 bytes | 6.87 ms | 9.49 ms | 5.12 ms |
+| Same scheduling logic, 200 ticks and 20 bytes | 8.99 ms | 11.01 ms | 7.04 ms |
+| Fixed order, 200 ticks | 7.86 ms | 11.08 ms | 7.03 ms |
+
+The fixed-order build used 30,150 bytes of flash, saving 482 bytes. All three builds passed 70 note starts with paired rod assignments. On the separate 32-step regression test the respective medians were 7.07, 9.94 and 7.92 ms. Only the interval-and-budget change exceeded that test’s 8.5 ms median limit.
+
+The load test used 12 phases with CC11, CC16/48, Channel Pressure, bend and legato. Within the rapid 180 ms segment of each phase, 24 of 307 fixed-order visits sent 20 bytes. Their estimated completion extended up to 6.74 ms from the start of a visit. All completed before the next observed visit. The current scheduler stayed within 4.512 ms on all 432 measured visits. Neither build missed an audio sample deadline in simulation.
+
+The 141-tick scheduler stays in place for faster CC7 response and shorter foreground waits. AVR8js models UART buffering differently from the ATmega328P. These estimates cannot establish wire timing, an audible difference or a hardware overrun. A [logic-analyzer capture](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/issues/12) can measure the actual TX signal.
+
 ## Physical controller results
 
 The [direct serial comparison](https://github.com/fantuznet/OpenTheremin_V4_with_MIDI/pull/20#issuecomment-7687113954) used one V4 on Windows at 31,250 baud. The tested controller images match the v2.3.1 downloads. The motion figures measure the interval between messages arriving at the PC.

@@ -1,5 +1,7 @@
 # Instrument and controller verification matrix
 
+The tests and worksheets are optional for upstream contributors. Choose the checks that cover your change. The [release checklist](release-checklist.md) applies to the fantuznet controller fork.
+
 The AVR8js tests run compiled Uno firmware. Use the [listening guide](audio.md) and [controller worksheet](hardware-smoke-test.md) for physical checks.
 
 ## Supported build profiles
@@ -49,7 +51,7 @@ Filling a scheduler window therefore cannot overflow a software byte queue, trun
 
 ## Automated matrix
 
-The regression harness runs the compiled Uno HEX in AVR8js. Release evidence should distinguish what the runner actually executes from requirements that remain physical gates.
+The regression harness runs the compiled Uno HEX in AVR8js. Report simulator results separately from observations on the board.
 
 From a clean clone, install the pinned tools and run the complete build/test matrix:
 
@@ -75,7 +77,7 @@ CI stages the three 31,250-baud images `instrument` (original musical defaults),
 | Calibration logic sketch | 36 deterministic assertions for nine-sample endpoint medians and successful, invalid, flat, unbracketed, non-monotonic and exhausted bounded-solver paths. |
 | Controller fault/timeout harnesses | Interrupted legacy-calibration migration with next-boot retry; short Mute panic while PD3 is absent; 2.080-second long hold and bounded missing-reference timeout; EEPROM/DAC rollback, Timer2 restoration and both-off failure latch. |
 
-This is not a claim that every scenario is executed on every profile. The release checklist defines which targeted emulator and physical checks are required for each image that is actually published.
+Coverage varies by profile. The controller fork records the emulator and physical checks for each published image in its release checklist.
 
 Use the command documented in [the firmware review](firmware-review.md#build-and-simulator-results) for the current harness. Store the build flags, tool versions, image checksum, phase count, simulated edge count and maximum observed ISR time with the result.
 
@@ -83,7 +85,7 @@ Use the command documented in [the firmware review](firmware-review.md#build-and
 
 Controller settings use two 25-byte v2 records at EEPROM addresses 32 and 64. Validation covers magic, version, payload length, sequence selection, semantic ranges and CRC-16/CCITT. A save invalidates the target, writes its body, commits magic last and verifies the readback. A torn or corrupt new generation should fall back to the previous valid slot; if neither slot is valid, the compiled profile’s defaults apply. Legacy MIDI settings at 12–31 are erased instead of migrated.
 
-The boot-state matrix covers corrupt and torn controller-settings records, but it does not inject a failed EEPROM cell write during `save_parameters()` or automatically observe the red-only `CAL_UI_SETTINGS_SAVE_FAILED` indication. That path is source-reviewed and remains a physical/residual release gate; do not report it as fault-injection coverage.
+The boot-state matrix covers corrupt and torn controller-settings records, but it does not inject a failed EEPROM cell write during `save_parameters()` or automatically observe the red-only `CAL_UI_SETTINGS_SAVE_FAILED` indication. That path has had source review only. The controller fork tracks physical confirmation separately.
 
 Calibration uses separate packed 22-byte records at addresses 96 and 128. Each `OTC1` record carries version 1, a 12-byte payload, a wrap-aware sequence and CRC-16/CCITT over version through payload. Semantic validation accepts 12-bit DAC values from 0 through 4095 and pitch/volume periods from 18,824 through 29,090 timer ticks, the inclusive range derived from the 700 Hz target with the existing ±150 Hz acceptance. The newest valid generation wins; equal sequences select slot B deterministically.
 
@@ -93,7 +95,7 @@ Bytes 0–11 remain a read-only migration source. When neither new slot validate
 
 Once an `OTC1` slot is valid, the legacy block is ignored. If older firmware is installed and later recalibrates only bytes 0–11, reinstalling this firmware will still prefer the stale valid `OTC1` record. Before returning from that downgrade, back up EEPROM and invalidate both `OTC1` slots or recalibrate with the new firmware.
 
-The emulator injects byte-level corruption and torn-write states, but it cannot reproduce the analog oscillator or a power failure inside a real EEPROM cell program cycle. Physical endpoint, calibration and power-cycle checks therefore remain release gates.
+The emulator injects byte-level corruption and torn-write states, but it cannot reproduce the analog oscillator or a power failure inside a real EEPROM cell program cycle. The controller fork therefore checks endpoints, calibration and power cycling on hardware before release.
 
 ## What the emulator cannot prove
 
@@ -107,4 +109,4 @@ AVR8js is useful for instruction timing and deterministic register behavior, but
 - the soldered current-loop circuit, resistor values, connector pinout, cable direction, optocoupler threshold or Roland interface settings;
 - a true power cut during an EEPROM cell write, except for explicitly injected byte-level torn-write states.
 
-The applicable rows of the physical worksheet are therefore a merge and release gate, not optional corroboration: [hardware-smoke-test.md](hardware-smoke-test.md). A USB/loopMIDI pre-release may leave physical DIN explicitly unverified; any claim of DIN support requires the DIN rows to pass.
+The [physical worksheet](hardware-smoke-test.md) helps record observations on a real V4. The fantuznet controller fork uses the applicable rows for its own merges and releases. Upstream maintainers can select any useful checks. A USB test leaves the physical DIN output unverified until the DIN circuit and receiver are tested directly.
